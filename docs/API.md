@@ -1197,6 +1197,7 @@ A narrow door for another program of the owner's, on the Worker only (the Pages 
 | | Body |
 |---|---|
 | `GET /aura/v1/day` | |
+| `GET /aura/v1/photo/:cat` | the cat's photo as the apps show it: a JPEG, cropped to a square when it was saved, at most 5 MB. 404 if it has none |
 | `POST /aura/v1/feed` | `{ key, cat, after }` — `after`: when the caller last saw this cat fed (a time with a zone), or `""` |
 | `POST /aura/v1/dose` | `{ key, dose }` |
 | `POST /aura/v1/weight` | `{ key, cat, grams }` — a whole number, 100–20,000 |
@@ -1218,6 +1219,7 @@ A narrow door for another program of the owner's, on the Worker only (the Pages 
       id: string; name: string; amount: string  // at most 60 and 40 characters
       due: string; given: string                // given: "" if it wasn't yet
     }[]
+    photo?: string              // there is a photo; this changes when the photo does. Never its address
   }[]
 }
 ```

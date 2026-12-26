@@ -7,6 +7,16 @@
 
 ---
 
+## Phase 69: The cats' photos in Aura (PRD-aura-api) (2026-12-26)
+
+Triggered by: owner — Aura should show each cat's own profile photo, in the circle the apps show.
+
+- [x] PRD-aura-api decision, API.md § Aura
+- [x] Worker: `photo` in the day, `GET /aura/v1/photo/:cat`; tests
+- [ ] Deploy the worker (before or after Aura's half: neither needs the other to keep working)
+
+---
+
 ## Phase 68: Aura feed lands in the Food tab (PRD-aura-api) (2026-12-26)
 
 Triggered by: owner — a feed tapped in Aura was a `fed` measurement, which the iOS history has no tab for. A tap should read as the cat ate All of its food.

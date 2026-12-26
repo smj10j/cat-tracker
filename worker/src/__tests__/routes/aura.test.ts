@@ -19,7 +19,7 @@ const HOUR = 3600_000
 interface Dose { id: string; name: string; amount: string; due: string; given: string }
 interface Day {
   version: number; at: string
-  cats: { id: string; name: string; fed: string[]; weight?: { grams: number; at: string }; medicine: Dose[] }[]
+  cats: { id: string; name: string; fed: string[]; weight?: { grams: number; at: string }; medicine: Dose[]; photo?: string }[]
 }
 
 async function call(path: string, init: RequestInit = {}, settings: Record<string, string | undefined> = SET): Promise<Response> {
@@ -114,6 +114,7 @@ describe('Aura: who gets in', () => {
     ]
     for (const headers of tries) {
       expect((await call('/aura/v1/day', { headers })).status).toBe(401)
+      expect((await call('/aura/v1/photo/luna', { headers })).status).toBe(401)
       for (const what of ['feed', 'dose', 'weight', 'undo']) {
         expect((await call(`/aura/v1/${what}`, { method: 'POST', headers, body: '{"key":"key-00001","cat":"luna","after":"","grams":4000}' })).status).toBe(401)
       }
@@ -141,6 +142,43 @@ describe('Aura: who gets in', () => {
     for (const [method, path] of [['GET', 'feed'], ['POST', 'day'], ['DELETE', 'day'], ['GET', 'cats'], ['GET', '']]) {
       expect((await call(`/aura/v1/${path}`, { method, headers: bearerHeaders(TOKEN) })).status).toBe(404)
     }
+  })
+})
+
+describe('Aura: a cat\'s photo', () => {
+  const PICTURE = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3])
+  const photo = (id: string) => call(`/aura/v1/photo/${id}`, { headers: bearerHeaders(TOKEN) })
+  const give = async (cat: string, v: string) => {
+    await env.PHOTOS.put(`cats/${cat}/photo.jpg`, PICTURE, { httpMetadata: { contentType: 'image/jpeg' } })
+    await env.DB.prepare('UPDATE cats SET photo_url = ? WHERE id = ?').bind(`https://photos.example/cats/${cat}/photo.jpg${v}`, cat).run()
+  }
+
+  it('is as it was saved, and the day has a mark for it that changes when it does, and never its address', async () => {
+    await give('luna', '?v=1760000000001')
+    const first = await getDay()
+    expect(first.cats.map((c) => c.photo)).toEqual(['1760000000001', undefined])
+    expect(JSON.stringify(first)).not.toContain('photos.example')
+    const res = await photo('luna')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PICTURE)
+
+    await give('luna', '?v=1760000000002')
+    expect((await getDay()).cats[0]!.photo).toBe('1760000000002')
+    await give('luna', '') // from before photos had a version
+    expect((await getDay()).cats[0]!.photo).toBe('1')
+  })
+
+  it('is there only for a living cat of the household that has one', async () => {
+    for (const cat of ['past', 'other']) await give(cat, '?v=1')
+    await env.PHOTOS.put('cats/oscar/photo.jpg', PICTURE) // taken off the cat, and still in the bucket
+    for (const id of ['past', 'other', 'oscar', 'luna', 'nobody', '..%2Fother', 'x'.repeat(65)]) {
+      expect((await photo(id)).status, id).toBe(404)
+    }
+    // An address from somewhere else is never followed.
+    await env.DB.prepare("UPDATE cats SET photo_url = 'https://elsewhere.example/x.jpg' WHERE id = 'luna'").run()
+    expect((await photo('luna')).status).toBe(404)
   })
 })
 

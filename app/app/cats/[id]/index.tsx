@@ -947,8 +947,8 @@ export default function CatProfileScreen() {
                                med.last_given_at ? `last given ${formatDueAt(med.last_given_at, prefs)}` : null]
                                 .filter(Boolean).join(' \u00B7 ')
                             : (med.overdue_count ?? 0) > 0 && med.next_due_at
-                              ? `${formatFreqShort(med.frequency, med.frequency_days)} \u00B7 overdue \u2014 was due ${formatDueAt(med.next_due_at, prefs)}`
-                              : `${formatFreqShort(med.frequency, med.frequency_days)} \u00B7 ${formatNextDue(med.next_due_at, prefs)}`}
+                              ? `${formatFreqShort(med.frequency, med.frequency_days, med.day_of_month)} \u00B7 overdue \u2014 was due ${formatDueAt(med.next_due_at, prefs)}`
+                              : `${formatFreqShort(med.frequency, med.frequency_days, med.day_of_month)} \u00B7 ${formatNextDue(med.next_due_at, prefs)}`}
                         </Text>
                       </View>
                       {isAsNeeded(med.frequency) && !isDeceased && (

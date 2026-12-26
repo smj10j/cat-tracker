@@ -14,7 +14,7 @@ export { CARE_TYPE_ICONS } from '@shared/lib/types';
 import type {
   Cat, Measurement, User, Medication, MedicationDose,
   NotificationInbox, NotificationPrefs, HouseholdResponse, HouseholdInfo, InvitePreview,
-  HouseholdListItem, AckRecord, AckSeverity, AckDirection, JournalEntry,
+  HouseholdListItem, AckRecord, AckSeverity, AckDirection, JournalEntry, MedicationInput,
 } from '@shared/lib/types';
 import type { CatTrackerNativeApi } from '@shared/lib/apiTypes';
 
@@ -290,21 +290,7 @@ export const api: CatTrackerNativeApi = {
     return res.json() as Promise<Medication & { doses: MedicationDose[] }>;
   },
 
-  async createMedication(data: {
-    cat_id: string;
-    name: string;
-    type?: string;
-    dose?: string | null;
-    frequency: string;
-    frequency_days?: number | null;
-    reminder_time?: string;
-    start_date: string;
-    end_date?: string | null;
-    doses_total?: number | null;
-    notes?: string | null;
-    doses_remaining?: number | null;
-    refill_alert_threshold?: number | null;
-  }): Promise<Medication> {
+  async createMedication(data: MedicationInput): Promise<Medication> {
     const res = await apiFetch('/api/medications', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -314,22 +300,7 @@ export const api: CatTrackerNativeApi = {
 
   async updateMedication(
     id: string,
-    data: Partial<{
-      cat_id: string;
-      name: string;
-      type: string;
-      dose: string | null;
-      frequency: string;
-      frequency_days: number | null;
-      reminder_time: string;
-      start_date: string;
-      end_date: string | null;
-      doses_total: number | null;
-      notes: string | null;
-      is_active: number;
-      doses_remaining: number | null;
-      refill_alert_threshold: number | null;
-    }>,
+    data: Partial<MedicationInput & { is_active: number }>,
   ): Promise<Medication> {
     const res = await apiFetch(`/api/medications/${id}`, {
       method: 'PUT',

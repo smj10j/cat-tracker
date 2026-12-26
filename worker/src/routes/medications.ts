@@ -3,33 +3,76 @@ import type { AppEnv } from '../types'
 import { getCatRole, hasRole } from '../lib/household'
 import { localToUTC } from '../../../shared/lib/dates'
 import { VALID_FREQUENCIES, isAsNeeded } from '../../../shared/lib/constants'
+import {
+  scheduleOccurrences, parseSteps, validateSteps, isTaper, supportsIntervalMode, taperEndDate,
+  frequencyToDays, addDays, REPEAT_HOURS_DEFAULT, REPEAT_HOURS_MIN, REPEAT_HOURS_MAX,
+} from '../../../shared/lib/schedule'
 
 const medications = new Hono<AppEnv>()
 
 // ---------------------------------------------------------------------------
 // Dose generation helpers
+//
+// WHEN doses fall is decided by the shared schedule engine (shared/lib/schedule.ts);
+// this file turns those local wall-clock occurrences into UTC `due_at` rows and
+// keeps the stored future doses in step with the schedule (syncFutureDoses).
 // ---------------------------------------------------------------------------
+
+export { frequencyToDays, addDays }
 
 interface DoseRow {
   medication_id: string
   due_at: string // 'YYYY-MM-DD HH:MM:00' — SQLite datetime format for correct comparisons
+  dose_amount?: string | null // this dose's own amount (taper steps)
 }
 
-export function frequencyToDays(frequency: string, frequencyDays: number | null): number {
-  switch (frequency) {
-    case 'daily': return 1
-    case 'weekly': return 7
-    case 'monthly': return 30
-    case 'custom': return frequencyDays ?? 1
-    default: return 1
-  }
+type DB = AppEnv['Bindings']['DB']
+
+/** The columns of a care item that decide its schedule. */
+export interface ScheduleMed {
+  id: string
+  start_date: string
+  reminder_time: string
+  frequency: string
+  frequency_days: number | null
+  end_date: string | null
+  schedule_mode?: string | null
+  day_of_month?: number | null
+  schedule_steps?: string | null
 }
 
-// Generate doses for a medication within [startDate, min(endDate, windowEnd)]
+/** SELECT list for a ScheduleMed, for a medications row aliased `m`. */
+export const SCHEDULE_COLUMNS =
+  'm.id, m.start_date, m.reminder_time, m.frequency, m.frequency_days, m.end_date, m.schedule_mode, m.day_of_month, m.schedule_steps'
+
+// Generate doses for a medication within [start_date, min(end_date, windowEnd)].
 // When timezone is provided, due_at values are converted to UTC.
 // When null (unmigrated users), due_at remains as naive local time (legacy behavior).
 // When windowStart is provided, occurrences on dates before it are not created —
 // a backdated start_date acts as a schedule anchor, not an overdue backlog.
+export function generateDosesFor(
+  med: ScheduleMed,
+  windowEnd: string,              // YYYY-MM-DD
+  timezone: string | null = null,
+  windowStart: string | null = null, // YYYY-MM-DD
+): DoseRow[] {
+  const occurrences = scheduleOccurrences({
+    frequency: med.frequency,
+    frequency_days: med.frequency_days,
+    day_of_month: med.day_of_month ?? null,
+    steps: isTaper(med.frequency) ? parseSteps(med.schedule_steps) : null,
+    reminder_time: med.reminder_time,
+    start_date: med.start_date,
+    end_date: med.end_date,
+  }, windowEnd, windowStart)
+  return occurrences.map(o => ({
+    medication_id: med.id,
+    due_at: timezone ? localToUTC(o.date, o.time, timezone) : `${o.date} ${o.time}:00`,
+    ...(o.dose !== null ? { dose_amount: o.dose } : {}),
+  }))
+}
+
+// Positional form, kept for callers that have no day-of-month or steps.
 export function generateDoses(
   medicationId: string,
   startDate: string,    // YYYY-MM-DD
@@ -41,77 +84,20 @@ export function generateDoses(
   timezone: string | null = null,
   windowStart: string | null = null, // YYYY-MM-DD
 ): DoseRow[] {
-  // PRN items have no schedule — no doses are generated and they never fire reminders.
-  if (isAsNeeded(frequency)) return []
-
-  const doses: DoseRow[] = []
-  const effectiveEnd = endDate && endDate < windowEnd ? endDate : windowEnd
-
-  function makeDueAt(dateStr: string, timeStr: string): string {
-    if (timezone) return localToUTC(dateStr, timeStr, timezone)
-    return `${dateStr} ${timeStr}:00`
-  }
-
-  if (frequency === 'twice_daily') {
-    const [hStr, mStr] = reminderTime.split(':')
-    const h = parseInt(hStr ?? '9', 10)
-    const m = parseInt(mStr ?? '0', 10)
-    const h2 = (h + 12) % 24
-    const t1 = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-    const t2 = `${String(h2).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-
-    const startMs = Date.UTC(
-      parseInt(startDate.slice(0, 4), 10),
-      parseInt(startDate.slice(5, 7), 10) - 1,
-      parseInt(startDate.slice(8, 10), 10),
-    )
-    const endMs = Date.UTC(
-      parseInt(effectiveEnd.slice(0, 4), 10),
-      parseInt(effectiveEnd.slice(5, 7), 10) - 1,
-      parseInt(effectiveEnd.slice(8, 10), 10),
-    )
-    const DAY = 86400000
-    for (let ms = startMs; ms <= endMs; ms += DAY) {
-      const d = new Date(ms).toISOString().slice(0, 10)
-      if (windowStart && d < windowStart) continue
-      doses.push({ medication_id: medicationId, due_at: makeDueAt(d, t1) })
-      doses.push({ medication_id: medicationId, due_at: makeDueAt(d, t2) })
-    }
-  } else {
-    const intervalDays = frequencyToDays(frequency, frequencyDays)
-    const startMs = Date.UTC(
-      parseInt(startDate.slice(0, 4), 10),
-      parseInt(startDate.slice(5, 7), 10) - 1,
-      parseInt(startDate.slice(8, 10), 10),
-    )
-    const endMs = Date.UTC(
-      parseInt(effectiveEnd.slice(0, 4), 10),
-      parseInt(effectiveEnd.slice(5, 7), 10) - 1,
-      parseInt(effectiveEnd.slice(8, 10), 10),
-    )
-    const intervalMs = intervalDays * 86400000
-    let n = 0
-    while (true) {
-      const dueMs = startMs + n * intervalMs
-      if (dueMs > endMs) break
-      const d = new Date(dueMs).toISOString().slice(0, 10)
-      n++
-      if (windowStart && d < windowStart) continue
-      doses.push({ medication_id: medicationId, due_at: makeDueAt(d, reminderTime) })
-    }
-  }
-
-  return doses
+  return generateDosesFor({
+    id: medicationId, start_date: startDate, reminder_time: reminderTime,
+    frequency, frequency_days: frequencyDays, end_date: endDate,
+  }, windowEnd, timezone, windowStart)
 }
 
 // Idempotent batch insert — chunks of 100 to stay within D1 batch limits
-export async function insertDoses(db: AppEnv['Bindings']['DB'], doses: DoseRow[]): Promise<void> {
+export async function insertDoses(db: DB, doses: DoseRow[]): Promise<void> {
   if (doses.length === 0) return
   const CHUNK = 100
-  const stmt = db.prepare('INSERT OR IGNORE INTO medication_doses (medication_id, due_at) VALUES (?, ?)')
+  const stmt = db.prepare('INSERT OR IGNORE INTO medication_doses (medication_id, due_at, dose_amount) VALUES (?, ?, ?)')
   for (let i = 0; i < doses.length; i += CHUNK) {
     const chunk = doses.slice(i, i + CHUNK)
-    await db.batch(chunk.map(d => stmt.bind(d.medication_id, d.due_at)))
+    await db.batch(chunk.map(d => stmt.bind(d.medication_id, d.due_at, d.dose_amount ?? null)))
   }
 }
 
@@ -142,24 +128,16 @@ export function userLocalHM(timezone: string | null): string {
   return `${get('hour').padStart(2, '0')}:${get('minute').padStart(2, '0')}`
 }
 
-// Add days to a YYYY-MM-DD string (UTC arithmetic — date-only, no DST drift).
-export function addDays(dateStr: string, days: number): string {
-  const ms = Date.UTC(
-    parseInt(dateStr.slice(0, 4), 10),
-    parseInt(dateStr.slice(5, 7), 10) - 1,
-    parseInt(dateStr.slice(8, 10), 10),
-  ) + days * 86400000
-  return new Date(ms).toISOString().slice(0, 10)
-}
-
 // Earliest occurrence date worth generating: one interval before the user's
 // local today, so at most the single most recent (possibly still-due)
-// occurrence is created for a backdated start_date.
+// occurrence is created for a backdated start_date. A taper entered after it
+// began starts from today: its earlier doses are history the owner didn't log here.
 export function generationWindowStart(
   frequency: string,
   frequencyDays: number | null,
   timezone: string | null,
 ): string {
+  if (isTaper(frequency)) return userLocalToday(timezone)
   return addDays(userLocalToday(timezone), -frequencyToDays(frequency, frequencyDays))
 }
 
@@ -171,18 +149,21 @@ function localDateOf(utcDatetime: string, timezone: string | null): string {
   }).format(new Date(utcDatetime.replace(' ', 'T') + 'Z'))
 }
 
+/** Whether this item re-anchors to the last given dose ('interval' mode, where it can apply). */
+export function reanchors(med: Pick<ScheduleMed, 'schedule_mode' | 'frequency' | 'day_of_month'>): boolean {
+  return med.schedule_mode === 'interval' && supportsIntervalMode(med.frequency, med.day_of_month)
+}
+
 // The date future doses should be generated from. For 'interval' medications
 // the schedule re-anchors to (last given dose + interval); 'fixed' medications
 // stay on the start_date grid. Cron and PUT regeneration MUST use this — using
 // start_date directly would resurrect grid doses the re-anchor path deleted.
 export async function effectiveAnchorStart(
-  db: AppEnv['Bindings']['DB'],
-  med: { id: string; start_date: string; schedule_mode?: string | null; frequency: string; frequency_days: number | null },
+  db: DB,
+  med: { id: string; start_date: string; schedule_mode?: string | null; frequency: string; frequency_days: number | null; day_of_month?: number | null },
   timezone: string | null,
 ): Promise<string> {
-  if (med.schedule_mode !== 'interval' || isAsNeeded(med.frequency) || med.frequency === 'twice_daily') {
-    return med.start_date
-  }
+  if (!reanchors(med)) return med.start_date
   const last = await db.prepare(
     `SELECT administered_at FROM medication_doses
      WHERE medication_id = ? AND administered_at IS NOT NULL
@@ -191,6 +172,94 @@ export async function effectiveAnchorStart(
   if (!last) return med.start_date
   return addDays(localDateOf(last.administered_at, timezone), frequencyToDays(med.frequency, med.frequency_days))
 }
+
+const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19)
+
+/**
+ * Bring a care item's stored doses from `fromUTC` onward in step with its
+ * current schedule: pending doses that are no longer on the schedule are
+ * removed, missing ones inserted, and a pending dose's amount corrected.
+ *
+ * This is the ONE place future doses are reconciled — the hourly cron, a
+ * timezone change, an edit and interval re-anchoring all call it. Inserting
+ * alone (as the cron used to) leaves the old doses behind whenever the schedule
+ * moves, e.g. after a timezone change: two reminders an hour apart
+ * (PRD-care-schedules § Root cause of #3).
+ *
+ * Never touched: doses that were given or skipped, doses that are snoozed, and
+ * anything before `fromUTC`.
+ *
+ * @param inclusive  true: reconcile doses with due_at >= fromUTC; false: > fromUTC
+ */
+export async function syncFutureDoses(
+  db: DB,
+  med: ScheduleMed,
+  timezone: string | null,
+  fromUTC: string = nowSql(),
+  inclusive = false,
+): Promise<void> {
+  const cmp = inclusive ? '>=' : '>'
+  const keep = (dueAt: string) => (inclusive ? dueAt >= fromUTC : dueAt > fromUTC)
+
+  const anchor = await effectiveAnchorStart(db, med, timezone)
+  const desired = generateDosesFor(
+    { ...med, start_date: anchor }, windowEnd90(), timezone,
+    generationWindowStart(med.frequency, med.frequency_days, timezone),
+  ).filter(d => keep(d.due_at))
+  const want = new Map(desired.map(d => [d.due_at, d.dose_amount ?? null]))
+
+  const existing = await db.prepare(
+    `SELECT id, due_at, dose_amount, administered_at, skipped, snoozed_until
+     FROM medication_doses WHERE medication_id = ? AND due_at ${cmp} ?`
+  ).bind(med.id, fromUTC).all<{
+    id: string; due_at: string; dose_amount: string | null
+    administered_at: string | null; skipped: number; snoozed_until: string | null
+  }>()
+  const have = new Set(existing.results.map(r => r.due_at))
+  const untouched = existing.results.filter(r => r.administered_at === null && r.skipped === 0 && r.snoozed_until === null)
+
+  const stale = untouched.filter(r => !want.has(r.due_at)).map(r => r.id)
+  for (let i = 0; i < stale.length; i += 50) {
+    const chunk = stale.slice(i, i + 50)
+    await db.prepare(
+      `DELETE FROM medication_doses WHERE id IN (${chunk.map(() => '?').join(',')})
+         AND administered_at IS NULL AND skipped = 0`
+    ).bind(...chunk).run()
+  }
+
+  const amended = untouched.filter(r => want.has(r.due_at) && (want.get(r.due_at) ?? null) !== r.dose_amount)
+  if (amended.length > 0) {
+    const stmt = db.prepare('UPDATE medication_doses SET dose_amount = ? WHERE id = ?')
+    for (let i = 0; i < amended.length; i += 100) {
+      await db.batch(amended.slice(i, i + 100).map(r => stmt.bind(want.get(r.due_at) ?? null, r.id)))
+    }
+  }
+
+  await insertDoses(db, desired.filter(d => !have.has(d.due_at)))
+}
+
+// ---------------------------------------------------------------------------
+// Request validation for the schedule fields added by PRD-care-schedules
+// ---------------------------------------------------------------------------
+
+interface ScheduleExtras {
+  day_of_month?: unknown
+  schedule_steps?: unknown
+  important?: unknown
+  repeat_hours?: unknown
+}
+
+function parseDayOfMonth(v: unknown): number | null | 'invalid' {
+  if (v === null || v === undefined) return null
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 31 ? v : 'invalid'
+}
+
+function parseRepeatHours(v: unknown): number | 'invalid' {
+  if (v === null || v === undefined) return REPEAT_HOURS_DEFAULT
+  return typeof v === 'number' && Number.isInteger(v) && v >= REPEAT_HOURS_MIN && v <= REPEAT_HOURS_MAX ? v : 'invalid'
+}
+
+const truthy = (v: unknown) => v === true || v === 1
 
 // ---------------------------------------------------------------------------
 // Medication CRUD
@@ -218,6 +287,9 @@ medications.get('/medications', async (c) => {
            (SELECT due_at FROM medication_doses d
             WHERE d.medication_id = m.id AND d.administered_at IS NULL AND d.skipped = 0 AND d.missed = 0
             ORDER BY d.due_at ASC LIMIT 1) AS next_due_at,
+           (SELECT dose_amount FROM medication_doses d
+            WHERE d.medication_id = m.id AND d.administered_at IS NULL AND d.skipped = 0 AND d.missed = 0
+            ORDER BY d.due_at ASC LIMIT 1) AS next_dose,
            (SELECT COUNT(*) FROM medication_doses d
             WHERE d.medication_id = m.id AND d.administered_at IS NULL AND d.skipped = 0 AND d.missed = 0
               AND d.due_at < ?) AS overdue_count,
@@ -234,6 +306,9 @@ medications.get('/medications', async (c) => {
            (SELECT due_at FROM medication_doses d
             WHERE d.medication_id = m.id AND d.administered_at IS NULL AND d.skipped = 0 AND d.missed = 0
             ORDER BY d.due_at ASC LIMIT 1) AS next_due_at,
+           (SELECT dose_amount FROM medication_doses d
+            WHERE d.medication_id = m.id AND d.administered_at IS NULL AND d.skipped = 0 AND d.missed = 0
+            ORDER BY d.due_at ASC LIMIT 1) AS next_dose,
            (SELECT COUNT(*) FROM medication_doses d
             WHERE d.medication_id = m.id AND d.administered_at IS NULL AND d.skipped = 0 AND d.missed = 0
               AND d.due_at < ?) AS overdue_count,
@@ -268,12 +343,12 @@ medications.post('/medications', async (c) => {
     refill_alert_threshold?: number | null
     schedule_mode?: string
     first_dose_given?: boolean
-  }>()
+  } & ScheduleExtras>()
 
   if (!body.cat_id || !body.name?.trim() || !body.frequency || !body.start_date) {
     return c.json({ error: 'cat_id, name, frequency, and start_date are required' }, 400)
   }
-  const VALID_FREQS = new Set(VALID_FREQUENCIES)
+  const VALID_FREQS = new Set<string>(VALID_FREQUENCIES)
   if (!VALID_FREQS.has(body.frequency)) {
     return c.json({ error: 'Invalid frequency' }, 400)
   }
@@ -282,10 +357,29 @@ medications.post('/medications', async (c) => {
   }
   // PRN items must not carry refill alerts — owners administer unpredictably.
   const asNeeded = isAsNeeded(body.frequency)
-  const scheduleMode = body.schedule_mode ?? (body.frequency === 'custom' ? 'interval' : 'fixed')
-  if (scheduleMode !== 'fixed' && scheduleMode !== 'interval') {
+  const taper = isTaper(body.frequency)
+
+  // Calendar-monthly: the day of the month doses fall on (PRD-care-schedules A).
+  const dayOfMonth = body.frequency === 'monthly' ? parseDayOfMonth(body.day_of_month) : null
+  if (dayOfMonth === 'invalid') return c.json({ error: 'day_of_month must be a whole number 1–31' }, 400)
+
+  // Taper: the steps are the schedule (PRD-care-schedules B).
+  const steps = taper ? parseSteps(body.schedule_steps) : null
+  if (taper && !steps) {
+    return c.json({ error: validateSteps(body.schedule_steps) ?? 'schedule_steps is invalid' }, 400)
+  }
+
+  const repeatHours = parseRepeatHours(body.repeat_hours)
+  if (repeatHours === 'invalid') {
+    return c.json({ error: `repeat_hours must be a whole number ${REPEAT_HOURS_MIN}–${REPEAT_HOURS_MAX}` }, 400)
+  }
+
+  const requestedMode = body.schedule_mode ?? (body.frequency === 'custom' ? 'interval' : 'fixed')
+  if (requestedMode !== 'fixed' && requestedMode !== 'interval') {
     return c.json({ error: 'Invalid schedule_mode' }, 400)
   }
+  // Calendar-monthly, tapers, twice-daily and as-needed are pinned; only the rest can re-anchor.
+  const scheduleMode = supportsIntervalMode(body.frequency, dayOfMonth) ? requestedMode : 'fixed'
 
   // Verify cat access (supports household sharing)
   const catRole = await getCatRole(c.env.DB, body.cat_id, userId)
@@ -294,28 +388,36 @@ medications.post('/medications', async (c) => {
 
   const reminderTime = body.reminder_time ?? '09:00'
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+  const endDate = asNeeded ? null
+    : steps ? taperEndDate(body.start_date, reminderTime, steps)
+    : (body.end_date ?? null)
 
   await c.env.DB.prepare(
     `INSERT INTO medications
        (id, cat_id, user_id, name, type, dose, frequency, frequency_days,
         reminder_time, start_date, end_date, doses_total, notes,
-        doses_remaining, refill_alert_threshold, schedule_mode)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        doses_remaining, refill_alert_threshold, schedule_mode,
+        day_of_month, schedule_steps, important, repeat_hours)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     id, body.cat_id, userId,
     body.name.trim().slice(0, 200),
     (body.type ?? 'other').slice(0, 50),
-    body.dose?.trim().slice(0, 100) ?? null,
+    taper ? null : (body.dose?.trim().slice(0, 100) ?? null),
     body.frequency,
-    asNeeded ? null : (body.frequency_days ?? null),
+    asNeeded || taper ? null : (body.frequency_days ?? null),
     reminderTime,
     body.start_date,
-    asNeeded ? null : (body.end_date ?? null),
+    endDate,
     asNeeded ? null : (body.doses_total ?? null),
     body.notes?.trim().slice(0, 1000) ?? null,
     asNeeded ? null : (body.doses_remaining ?? null),
     asNeeded ? null : (body.refill_alert_threshold ?? null),
-    asNeeded ? 'fixed' : scheduleMode,
+    scheduleMode,
+    dayOfMonth,
+    steps ? JSON.stringify(steps) : null,
+    !asNeeded && truthy(body.important) ? 1 : 0,
+    repeatHours,
   ).run()
 
   // Look up user timezone for UTC dose generation
@@ -324,14 +426,16 @@ medications.post('/medications', async (c) => {
 
   // Generate 90 days of doses, windowed so a backdated start_date anchors the
   // schedule instead of creating an instantly-overdue backlog.
-  const doses = generateDoses(id, body.start_date, reminderTime, body.frequency,
-    body.frequency_days ?? null, body.end_date ?? null, windowEnd90(), tz,
-    generationWindowStart(body.frequency, body.frequency_days ?? null, tz))
+  const doses = generateDosesFor({
+    id, start_date: body.start_date, reminder_time: reminderTime, frequency: body.frequency,
+    frequency_days: body.frequency_days ?? null, end_date: endDate,
+    day_of_month: dayOfMonth, schedule_steps: steps ? JSON.stringify(steps) : null,
+  }, windowEnd90(), tz, generationWindowStart(body.frequency, body.frequency_days ?? null, tz))
   await insertDoses(c.env.DB, doses)
 
   // "Already gave the first dose" — mark the single past occurrence given so it
   // lands in history instead of the overdue inbox.
-  if (body.first_dose_given && !asNeeded) {
+  if (body.first_dose_given && !asNeeded && !taper) {
     const nowUTC = new Date().toISOString().replace('T', ' ').slice(0, 19)
     await c.env.DB.prepare(
       `UPDATE medication_doses SET administered_at = due_at
@@ -379,6 +483,7 @@ medications.put('/medications/:id', async (c) => {
     end_date: string | null; doses_total: number | null; notes: string | null
     is_active: number; doses_remaining: number | null; refill_alert_threshold: number | null
     schedule_mode: string
+    day_of_month: number | null; schedule_steps: string | null; important: number; repeat_hours: number
   }
   const med = await c.env.DB.prepare('SELECT * FROM medications WHERE id = ?').bind(id).first<MedRow>()
   if (!med) return c.json({ error: 'Not found' }, 404)
@@ -386,57 +491,82 @@ medications.put('/medications/:id', async (c) => {
   if (!putRole) return c.json({ error: 'Not found' }, 404)
   if (!hasRole(putRole, 'editor')) return c.json({ error: 'Editor access required' }, 403)
 
-  const body = await c.req.json<Partial<MedRow>>()
+  // Fields absent from the body keep their stored value, so an older app build
+  // that doesn't know day_of_month / schedule_steps / important can't erase them.
+  const body = await c.req.json<Partial<Omit<MedRow, 'day_of_month' | 'schedule_steps' | 'important' | 'repeat_hours'>> & ScheduleExtras>()
 
   const name = (body.name?.trim() ?? med.name).slice(0, 200)
   const type = (body.type ?? med.type).slice(0, 50)
-  const dose = 'dose' in body ? (body.dose?.trim().slice(0, 100) ?? null) : med.dose
   const frequency = body.frequency ?? med.frequency
-  const frequencyDays = 'frequency_days' in body ? (body.frequency_days ?? null) : med.frequency_days
+  if (!new Set<string>(VALID_FREQUENCIES).has(frequency)) return c.json({ error: 'Invalid frequency' }, 400)
+  const asNeeded = isAsNeeded(frequency)
+  const taper = isTaper(frequency)
+  const frequencyDays = taper ? null : ('frequency_days' in body ? (body.frequency_days ?? null) : med.frequency_days)
   const reminderTime = body.reminder_time ?? med.reminder_time
   const startDate = body.start_date ?? med.start_date
-  const endDate = 'end_date' in body ? (body.end_date ?? null) : med.end_date
   const dosesTotal = 'doses_total' in body ? (body.doses_total ?? null) : med.doses_total
   const notes = 'notes' in body ? (body.notes?.trim().slice(0, 1000) ?? null) : med.notes
   const isActive = 'is_active' in body ? (body.is_active ?? 1) : med.is_active
   const dosesRemaining = 'doses_remaining' in body ? (body.doses_remaining ?? null) : med.doses_remaining
   const refillThreshold = 'refill_alert_threshold' in body ? (body.refill_alert_threshold ?? null) : med.refill_alert_threshold
-  const scheduleMode = body.schedule_mode === 'fixed' || body.schedule_mode === 'interval'
+
+  const dayOfMonth = frequency !== 'monthly' ? null
+    : ('day_of_month' in body ? parseDayOfMonth(body.day_of_month) : med.day_of_month)
+  if (dayOfMonth === 'invalid') return c.json({ error: 'day_of_month must be a whole number 1–31' }, 400)
+
+  const steps = !taper ? null
+    : ('schedule_steps' in body ? parseSteps(body.schedule_steps) : parseSteps(med.schedule_steps))
+  if (taper && !steps) {
+    return c.json({ error: validateSteps('schedule_steps' in body ? body.schedule_steps : null) ?? 'schedule_steps is invalid' }, 400)
+  }
+
+  const repeatHours = 'repeat_hours' in body ? parseRepeatHours(body.repeat_hours) : med.repeat_hours
+  if (repeatHours === 'invalid') {
+    return c.json({ error: `repeat_hours must be a whole number ${REPEAT_HOURS_MIN}–${REPEAT_HOURS_MAX}` }, 400)
+  }
+  const important = asNeeded ? 0 : ('important' in body ? (truthy(body.important) ? 1 : 0) : med.important)
+
+  const dose = taper ? null : ('dose' in body ? (body.dose?.trim().slice(0, 100) ?? null) : med.dose)
+  const endDate = steps ? taperEndDate(startDate, reminderTime, steps)
+    : ('end_date' in body ? (body.end_date ?? null) : med.end_date)
+  const requestedMode = body.schedule_mode === 'fixed' || body.schedule_mode === 'interval'
     ? body.schedule_mode : (med.schedule_mode ?? 'fixed')
+  const scheduleMode = supportsIntervalMode(frequency, dayOfMonth) ? requestedMode : 'fixed'
+  const stepsJson = steps ? JSON.stringify(steps) : null
 
   await c.env.DB.prepare(
     `UPDATE medications
      SET name=?, type=?, dose=?, frequency=?, frequency_days=?, reminder_time=?,
          start_date=?, end_date=?, doses_total=?, notes=?, is_active=?,
-         doses_remaining=?, refill_alert_threshold=?, schedule_mode=?, updated_at=datetime('now')
+         doses_remaining=?, refill_alert_threshold=?, schedule_mode=?,
+         day_of_month=?, schedule_steps=?, important=?, repeat_hours=?, updated_at=datetime('now')
      WHERE id = ?`
   ).bind(
     name, type, dose, frequency, frequencyDays, reminderTime,
     startDate, endDate, dosesTotal, notes, isActive,
-    dosesRemaining, refillThreshold, scheduleMode, id,
+    dosesRemaining, refillThreshold, scheduleMode,
+    dayOfMonth, stepsJson, important, repeatHours, id,
   ).run()
 
-  // Delete future unadministered/unskipped doses and regenerate.
+  // Reconcile unresolved doses from the start of the user's local day onward.
   // "Today" is the user's local day — a UTC boundary deletes/keeps the wrong
   // doses for users editing within a few hours of UTC midnight.
   const userRow = await c.env.DB.prepare('SELECT timezone FROM users WHERE id = ?').bind(userId).first<{ timezone: string | null }>()
   const tz = userRow?.timezone ?? null
   const todayLocal = userLocalToday(tz)
   const todayStartUTC = tz ? localToUTC(todayLocal, '00:00', tz) : `${todayLocal} 00:00:00`
-  await c.env.DB.prepare(
-    `DELETE FROM medication_doses
-     WHERE medication_id = ? AND administered_at IS NULL AND skipped = 0
-       AND due_at >= ?`
-  ).bind(id, todayStartUTC).run()
 
-  if (isActive) {
-    const anchor = await effectiveAnchorStart(c.env.DB,
-      { id, start_date: startDate, schedule_mode: scheduleMode, frequency, frequency_days: frequencyDays }, tz)
-    const doses = generateDoses(id, anchor, reminderTime, frequency,
-      frequencyDays, endDate, windowEnd90(), tz,
-      generationWindowStart(frequency, frequencyDays, tz))
-    const futureDoses = doses.filter(d => d.due_at >= todayStartUTC)
-    await insertDoses(c.env.DB, futureDoses)
+  if (isActive && !asNeeded) {
+    await syncFutureDoses(c.env.DB, {
+      id, start_date: startDate, reminder_time: reminderTime, frequency, frequency_days: frequencyDays,
+      end_date: endDate, schedule_mode: scheduleMode, day_of_month: dayOfMonth, schedule_steps: stepsJson,
+    }, tz, todayStartUTC, true)
+  } else {
+    await c.env.DB.prepare(
+      `DELETE FROM medication_doses
+       WHERE medication_id = ? AND administered_at IS NULL AND skipped = 0
+         AND due_at >= ?`
+    ).bind(id, todayStartUTC).run()
   }
 
   const updated = await c.env.DB.prepare('SELECT * FROM medications WHERE id = ?').bind(id).first()
@@ -567,7 +697,7 @@ medications.get('/notifications', async (c) => {
   const [overdueR, todayR, upcomingR, refillR] = await Promise.all([
     // Overdue: due_at < now and not administered and not skipped
     c.env.DB.prepare(
-      `SELECT d.*, m.name AS med_name, m.dose, m.type AS med_type,
+      `SELECT d.*, m.name AS med_name, COALESCE(d.dose_amount, m.dose) AS dose, m.type AS med_type,
               c.name AS cat_name, c.id AS cat_id
        FROM medication_doses d
        JOIN medications m ON m.id = d.medication_id
@@ -580,7 +710,7 @@ medications.get('/notifications', async (c) => {
 
     // Due today: due_at >= now AND within today in user's timezone
     c.env.DB.prepare(
-      `SELECT d.*, m.name AS med_name, m.dose, m.type AS med_type,
+      `SELECT d.*, m.name AS med_name, COALESCE(d.dose_amount, m.dose) AS dose, m.type AS med_type,
               c.name AS cat_name, c.id AS cat_id
        FROM medication_doses d
        JOIN medications m ON m.id = d.medication_id
@@ -594,7 +724,7 @@ medications.get('/notifications', async (c) => {
 
     // Upcoming: after today in user's timezone, within 7 days
     c.env.DB.prepare(
-      `SELECT d.*, m.name AS med_name, m.dose, m.type AS med_type,
+      `SELECT d.*, m.name AS med_name, COALESCE(d.dose_amount, m.dose) AS dose, m.type AS med_type,
               c.name AS cat_name, c.id AS cat_id
        FROM medication_doses d
        JOIN medications m ON m.id = d.medication_id
@@ -639,16 +769,14 @@ medications.post('/doses/:id/administer', async (c) => {
   const body = await c.req.json<{ administered_at?: string; notes?: string }>().catch(() => ({} as { administered_at?: string; notes?: string }))
 
   const dose = await c.env.DB.prepare(
-    `SELECT d.id, d.administered_at, m.cat_id, m.id AS medication_id, m.user_id AS med_user_id,
-            m.schedule_mode, m.frequency, m.frequency_days, m.reminder_time, m.end_date, m.doses_remaining
+    `SELECT d.id AS dose_id, d.administered_at, m.cat_id, m.user_id AS med_user_id, m.doses_remaining,
+            ${SCHEDULE_COLUMNS}
      FROM medication_doses d
      JOIN medications m ON m.id = d.medication_id
      WHERE d.id = ?`
-  ).bind(doseId).first<{
-    id: string; administered_at: string | null; cat_id: string; medication_id: string
-    med_user_id: string; schedule_mode: string | null; frequency: string
-    frequency_days: number | null; reminder_time: string; end_date: string | null
-    doses_remaining: number | null
+  ).bind(doseId).first<ScheduleMed & {
+    dose_id: string; administered_at: string | null; cat_id: string
+    med_user_id: string; doses_remaining: number | null
   }>()
   if (!dose) return c.json({ error: 'Not found' }, 404)
   const adminRole = await getCatRole(c.env.DB, dose.cat_id, userId)
@@ -667,29 +795,15 @@ medications.post('/doses/:id/administer', async (c) => {
   if (firstAdministration && dose.doses_remaining !== null && dose.doses_remaining > 0) {
     await c.env.DB.prepare(
       'UPDATE medications SET doses_remaining = doses_remaining - 1 WHERE id = ?'
-    ).bind(dose.medication_id).run()
+    ).bind(dose.id).run()
   }
 
   // Interval anchoring: the next dose is due one interval after this one was
   // actually given, not on the original start_date grid.
-  if (firstAdministration && dose.schedule_mode === 'interval'
-      && !isAsNeeded(dose.frequency) && dose.frequency !== 'twice_daily') {
+  if (firstAdministration && reanchors(dose)) {
     const owner = await c.env.DB.prepare('SELECT timezone FROM users WHERE id = ?')
       .bind(dose.med_user_id).first<{ timezone: string | null }>()
-    const tz = owner?.timezone ?? null
-    const nowUTC = new Date().toISOString().replace('T', ' ').slice(0, 19)
-    await c.env.DB.prepare(
-      `DELETE FROM medication_doses
-       WHERE medication_id = ? AND administered_at IS NULL AND skipped = 0 AND due_at > ?`
-    ).bind(dose.medication_id, nowUTC).run()
-    const anchor = await effectiveAnchorStart(c.env.DB,
-      { id: dose.medication_id, start_date: administeredAt.slice(0, 10), schedule_mode: 'interval',
-        frequency: dose.frequency, frequency_days: dose.frequency_days }, tz)
-    if (!dose.end_date || anchor <= dose.end_date) {
-      const regenerated = generateDoses(dose.medication_id, anchor, dose.reminder_time,
-        dose.frequency, dose.frequency_days, dose.end_date, windowEnd90(), tz)
-      await insertDoses(c.env.DB, regenerated)
-    }
+    await syncFutureDoses(c.env.DB, dose, owner?.timezone ?? null)
   }
 
   const updated = await c.env.DB.prepare(

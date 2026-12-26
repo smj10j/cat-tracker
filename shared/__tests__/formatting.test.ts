@@ -261,8 +261,14 @@ describe('formatFreqShort', () => {
     expect(formatFreqShort('weekly')).toBe('weekly')
   })
 
-  it('formats monthly', () => {
-    expect(formatFreqShort('monthly')).toBe('monthly')
+  it('formats monthly by its day, and the legacy 30-day interval honestly', () => {
+    expect(formatFreqShort('monthly', null, 1)).toBe('monthly on the 1st')
+    expect(formatFreqShort('monthly', null, 22)).toBe('monthly on the 22nd')
+    expect(formatFreqShort('monthly')).toBe('every 30 days')
+  })
+
+  it('formats a taper', () => {
+    expect(formatFreqShort('taper')).toBe('tapering')
   })
 
   it('formats custom with days', () => {

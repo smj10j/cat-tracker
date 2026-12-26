@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | `Approved` |
+| **Status** | `Implemented` |
 | **Created** | 2026-12-26 |
 | **Related** | docs/API.md § Aura, docs/SECURITY.md |
 

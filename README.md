@@ -110,6 +110,7 @@ cat-tracker/
 │       ├── measurementPresets.ts # Behavioral preset labels (0-3 scale)
 │       ├── medicationPresets.ts  # Medication presets, frequency/type labels
 │       ├── careItemForm.ts       # Care item form logic (validation, hydration, payload)
+│       ├── schedule.ts           # Schedule engine: calendar-monthly, taper steps, plain-words summary
 │       ├── dates.ts              # Timezone-safe date parsing + UTC↔local conversion
 │       ├── preferences.ts        # User preferences (date/time/weight format helpers)
 │       └── formatting.ts         # Display formatters (formatHour, formatNextDue, groupByDay, roundToHour)

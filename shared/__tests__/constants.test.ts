@@ -40,7 +40,8 @@ describe('VALID_FREQUENCIES', () => {
     expect(VALID_FREQUENCIES).toContain('weekly')
     expect(VALID_FREQUENCIES).toContain('monthly')
     expect(VALID_FREQUENCIES).toContain('custom')
-    expect(VALID_FREQUENCIES).toHaveLength(6)
+    expect(VALID_FREQUENCIES).toContain('taper')
+    expect(VALID_FREQUENCIES).toHaveLength(7)
   })
 })
 

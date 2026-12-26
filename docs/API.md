@@ -233,7 +233,7 @@ Verifies the token against Apple's public keys (audience: bundle ID `me.01j.whis
 }
 ```
 
-Validates the timezone via `Intl.DateTimeFormat`. On first timezone set, triggers a lazy migration that regenerates all future medication doses in UTC.
+Validates the timezone via `Intl.DateTimeFormat`. Whenever the timezone changes, the user's pending future doses are reconciled to the new zone (so a 9:00 reminder stays at 9:00 local and no second set of doses is left behind at the old offset). On first timezone set this covers today from 00:00.
 
 **Response 200**
 ```json
@@ -723,7 +723,7 @@ Each medication includes computed fields `next_due_at` (next pending dose), `ove
 {
   cat_id: string          // required
   name: string            // required, max 200 chars
-  frequency: string       // required; one of: daily, twice_daily, weekly, monthly, custom
+  frequency: string       // required; one of: daily, twice_daily, weekly, monthly, custom, taper, as_needed
   start_date: string      // required; YYYY-MM-DD
   type?: string           // default "other", max 50 chars (e.g. medication, vaccine, dental, exam, bloodwork, surgery)
   dose?: string | null    // max 100 chars (e.g. "2.5mg")
@@ -734,8 +734,23 @@ Each medication includes computed fields `next_due_at` (next pending dose), `ove
   notes?: string | null   // max 1000 chars
   doses_remaining?: number | null
   refill_alert_threshold?: number | null
+  // PRD-care-schedules (all optional, additive)
+  day_of_month?: number | null    // 1–31, monthly only. Set = pinned to that calendar day
+                                  // (short months use their last day). Null = legacy "every 30 days".
+  schedule_steps?: Array<{ dose: string; every_hours: 6|8|12|24|48|72|168; days: number }> | null
+                                  // required when frequency = "taper"; 1–8 steps, ≤365 days in total.
+                                  // Steps run back to back from start_date + reminder_time.
+                                  // `dose` is ignored and `end_date` is derived for a taper.
+  important?: boolean             // default false. Unresolved doses are re-notified (see cron).
+  repeat_hours?: number           // 1–24, default 6. Hours between repeats when important.
 }
 ```
+
+A monthly item with `day_of_month`, and a taper, are always `schedule_mode: "fixed"`.
+
+The Medication object also carries `next_dose` (list endpoint): the amount of the next pending
+dose, which for a taper is the current step's amount. Each dose row carries `dose_amount`
+(null unless the schedule sets a per-dose amount).
 
 Doses are generated using the user's timezone (from `users.timezone`) for UTC conversion. If no timezone is set, naive local time is used.
 
@@ -764,7 +779,7 @@ Doses are generated using the user's timezone (from `users.timezone`) for UTC co
 
 #### `PUT /api/medications/:id`
 
-**Auth required. Editor role required.** Updates a medication. All fields are optional (PATCH semantics). After update, future unadministered/unskipped doses are deleted and regenerated.
+**Auth required. Editor role required.** Updates a medication. All fields are optional (PATCH semantics) — a field left out keeps its stored value, so older clients that don't know `day_of_month`, `schedule_steps`, `important` or `repeat_hours` leave them untouched. After update, pending doses from today on are reconciled with the schedule: ones no longer on it are removed, missing ones added, amounts amended; given, skipped and snoozed doses are never touched.
 
 **Request body** — same fields as POST (all optional), plus:
 ```ts

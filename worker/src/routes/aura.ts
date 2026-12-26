@@ -2,10 +2,9 @@ import { Hono } from 'hono'
 import type { Context, Next } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { AppEnv } from '../types'
-import { isAsNeeded } from '../../../shared/lib/constants'
 import { utcToLocal } from '../../../shared/lib/dates'
 import {
-  addDays, frequencyToDays, generateDoses, generationWindowStart, userLocalToday, windowEnd90,
+  addDays, frequencyToDays, generateDoses, generationWindowStart, reanchors, userLocalToday, windowEnd90,
 } from './medications'
 
 // The narrow door for Aura, the owner's private home screen (docs/PRDs/PRD-aura-api.md).
@@ -94,7 +93,7 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
        WHERE c.household_id = ? AND c.deceased_at IS NULL`
     ).bind(now + EARLY, hh),
     db.prepare(
-      `SELECT d.id, m.cat_id, m.name, m.dose, unixepoch(d.due_at) AS due,
+      `SELECT d.id, m.cat_id, m.name, COALESCE(d.dose_amount, m.dose) AS dose, unixepoch(d.due_at) AS due,
          CASE WHEN d.administered_at IS NOT NULL THEN COALESCE(unixepoch(d.administered_at), unixepoch(d.due_at)) END AS given
        FROM cats c JOIN medications m ON m.cat_id = c.id JOIN medication_doses d ON d.medication_id = m.id
        WHERE c.household_id = ? AND c.deceased_at IS NULL
@@ -335,19 +334,22 @@ function isConstraint(err: unknown): boolean {
 
 interface Medicine {
   id: string; frequency: string; frequency_days: number | null; reminder_time: string
-  start_date: string; end_date: string | null; schedule_mode: string | null; timezone: string | null
+  start_date: string; end_date: string | null; schedule_mode: string | null; day_of_month: number | null
+  timezone: string | null
 }
 
 const medicineOf = (db: DB, dose: string) =>
   db.prepare(
-    `SELECT m.id, m.frequency, m.frequency_days, m.reminder_time, m.start_date, m.end_date, m.schedule_mode, u.timezone
+    `SELECT m.id, m.frequency, m.frequency_days, m.reminder_time, m.start_date, m.end_date, m.schedule_mode,
+            m.day_of_month, u.timezone
      FROM medication_doses d JOIN medications m ON m.id = d.medication_id JOIN users u ON u.id = m.user_id
      WHERE d.id = ?`
   ).bind(dose).first<Medicine>()
 
 /** For a medicine that counts from the last dose: its coming doses, laid out again from `anchor`. */
 function reschedule(db: DB, med: Medicine, dose: string, now: number, anchor: string) {
-  if (med.schedule_mode !== 'interval' || isAsNeeded(med.frequency) || med.frequency === 'twice_daily') return []
+  // The apps' own rule for which items re-anchor: never a taper or a calendar-monthly item.
+  if (!reanchors(med)) return []
   const from = sqlTime(now)
   const due = generateDoses(
     med.id, anchor, med.reminder_time, med.frequency, med.frequency_days, med.end_date, windowEnd90(), med.timezone,

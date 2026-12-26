@@ -7,13 +7,30 @@
 
 ---
 
+## Phase 67: Care Schedules v2 (PRD-care-schedules) (2026-12-26)
+
+Triggered by: owner bug/feature list — day-of-month, iPad contrast, duplicate 9/10 AM reminders, persistent reminders, tapers, form review.
+
+- [x] PRD, REGISTRY, API.md, TDD/web.md, README, CLAUDE.md file map
+- [x] Shared: `schedule.ts` engine (calendar-monthly, taper, summary), form logic, presets, types
+- [x] Worker: schema + migration, `syncFutureDoses` reconcile (cron, timezone change, edit, re-anchor), per-dose amount, persistent reminders, Aura per-dose amount
+- [x] Web + iOS: restructured care-item form (What / Schedule / Reminders / More options); lists, sitter view and inbox show per-dose amount and new frequency labels
+- [x] iOS: date wheels, keyboards and entry fields follow the theme (iPad washed-out numbers) — not reproduced on a device; see PRD § F
+- [x] Tests: shared 423, worker 251, frontend 119, app 178; frontend + app tsc clean; drift clean
+- [x] Prod: 6 ALTER TABLEs applied and verified; `aura_entries` created; worker f6960552 + Pages 6a7761fa deployed
+- [x] Prod: removed Lyla's stray 10 AM weight dose for 2026-12-26; remaining future off-grid doses are removed by the cron reconcile
+- [-] iOS v1.0.7 build → TestFlight
+
+---
+
 ## Phase 66: A narrow API for Aura (PRD-aura-api) (2026-12-26)
 
 - [x] PRD, REGISTRY, API.md, SECURITY.md
 - [x] Worker: `/aura/v1/` (day, feed, dose, weight, undo) with its own token; `aura_entries` table; tests
 - [x] Shared: label for the `fed` measurement type
-- [ ] Owner: migrate, deploy the Worker (and the web frontend, for the label), set `AURA_HOUSEHOLD_ID` and `AURA_TOKEN`
-- [ ] REGISTRY.md: mark `Implemented`
+- [x] Migrate, deploy the Worker and the web frontend (2026-12-26, with Phase 67)
+- [ ] Owner: set `AURA_HOUSEHOLD_ID` and `AURA_TOKEN` (secrets; the token must also be given to Aura)
+- [x] REGISTRY.md: mark `Implemented` (endpoints answer 404 until the owner sets the two secrets)
 
 ---
 

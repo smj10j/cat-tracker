@@ -118,6 +118,10 @@ CREATE TABLE IF NOT EXISTS medications (
   doses_remaining        INTEGER,
   refill_alert_threshold INTEGER,
   schedule_mode          TEXT NOT NULL DEFAULT 'fixed',
+  day_of_month           INTEGER,
+  schedule_steps         TEXT,
+  important              INTEGER NOT NULL DEFAULT 0,
+  repeat_hours           INTEGER NOT NULL DEFAULT 6,
   created_at             TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at             TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -135,6 +139,8 @@ CREATE TABLE IF NOT EXISTS medication_doses (
   followup_sent_at     TEXT,
   email_sent_at        TEXT,
   snoozed_until        TEXT,
+  dose_amount          TEXT,
+  last_reminder_at     TEXT,
   created_at           TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(medication_id, due_at)
 );

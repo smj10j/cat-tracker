@@ -157,6 +157,8 @@ describe('Aura: the day', () => {
     await addMedicine('med-1', 'luna', { name: 'Thyroid\n tablet\u200b', dose: 'x'.repeat(50) })
     await addDose('given', 'med-1', now - 5 * HOUR, sqlTime(now - 4 * HOUR))
     await addDose('due', 'med-1', now + 5 * HOUR)
+    // A taper step's own amount goes with its dose
+    await env.DB.prepare("UPDATE medication_doses SET dose_amount = '0.27 ml' WHERE id = 'due'").run()
     await addDose('skipped', 'med-1', now - 6 * HOUR, null, 1)
     await addDose('old', 'med-1', now - 37 * HOUR)
     await addDose('far', 'med-1', now + 25 * HOUR)
@@ -181,7 +183,7 @@ describe('Aura: the day', () => {
       weight: { grams: 4310, at: sec(now - 72 * HOUR) },
       medicine: [
         { id: 'given', name: 'Thyroid tablet', amount: 'x'.repeat(39) + '…', due: sec(now - 5 * HOUR), given: sec(now - 4 * HOUR) },
-        { id: 'due', name: 'Thyroid tablet', amount: 'x'.repeat(39) + '…', due: sec(now + 5 * HOUR), given: '' },
+        { id: 'due', name: 'Thyroid tablet', amount: '0.27 ml', due: sec(now + 5 * HOUR), given: '' },
       ],
     })
     expect(day.cats[1]).toEqual({ id: 'oscar', name: 'Oscar', fed: [], medicine: [] })

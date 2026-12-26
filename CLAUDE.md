@@ -32,6 +32,7 @@ shared/       Pure TypeScript shared between frontend/ and app/
     measurementPresets.ts Behavioral preset labels (0-3 scale)
     medicationPresets.ts  Medication presets, frequency/type labels, formatFrequencyLabel
     careItemForm.ts       Care item form logic (validation, hydration, payload building)
+    schedule.ts           Schedule engine — occurrences for every frequency (calendar-monthly, taper steps), summary text
     dates.ts              Timezone-safe date parsing (parseLocalDate, catAge, localToUTC, utcToLocal)
     preferences.ts        Localization prefs (weight/date/time format, locale derivation)
     formatting.ts         Display formatters (formatHour, formatNextDue, formatDueAt, groupByDay, roundToHour, formatSexNeuter)
@@ -148,6 +149,7 @@ The measurements table is generic (`type`, `value`, `unit`). To add a new type:
 | Measurement presets | `shared/lib/measurementPresets.ts` | Single source of truth |
 | Medication presets & labels | `shared/lib/medicationPresets.ts` | Single source of truth |
 | Care item form logic | `shared/lib/careItemForm.ts` | Single source of truth |
+| Schedule engine | `shared/lib/schedule.ts` | Single source of truth — Worker generates doses from it, forms describe from it |
 | Date parsing | `shared/lib/dates.ts` | Single source of truth |
 | Formatting helpers | `shared/lib/formatting.ts` | Single source of truth |
 | Preferences | `shared/lib/preferences.ts` | Single source of truth |

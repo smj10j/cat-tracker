@@ -16,12 +16,12 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { api, CARE_TYPE_ICONS } from '../../../lib/api';
 import type { Cat, Medication, MedicationDose } from '../../../lib/api';
-import { useThemeColors } from '../../../hooks/useThemeColors';
+import { useThemeColors, useThemeMode } from '../../../hooks/useThemeColors';
 import { useResponsiveLayout } from '../../../hooks/useResponsiveLayout';
 import { ResponsiveContainer } from '../../../components/ResponsiveContainer';
 import { usePreferences } from '../../../contexts/PreferencesContext';
-import { formatHour, formatDueAt } from '@shared/lib/formatting';
-import { formatDate as formatDisplayDate } from '@shared/lib/preferences';
+import { formatHour, formatDueAt, formatTimeFromParts } from '@shared/lib/formatting';
+import { formatDate as formatDisplayDate, formatDateShort } from '@shared/lib/preferences';
 import {
   MEDICATION_PRESETS as PRESETS,
   MEDICATION_PRESET_CATEGORIES as PRESET_CATEGORIES,
@@ -32,20 +32,30 @@ import {
 } from '@shared/lib/medicationPresets';
 import {
   CARE_ITEM_DEFAULTS,
+  EMPTY_STEP,
   hydrateFromMedication,
   applyPresetToFields,
   validateCareItem,
   buildCareItemPayload,
-  defaultScheduleMode,
+  changeFrequency,
+  changeStartDate,
+  describeCareItemSchedule,
   scheduleModeApplies,
   isPastStartDate,
   type CareItemFields,
+  type StepFields,
 } from '@shared/lib/careItemForm';
+import {
+  TAPER_INTERVAL_HOURS, TAPER_INTERVAL_LABELS, TAPER_MAX_STEPS,
+  REPEAT_HOURS_MIN, REPEAT_HOURS_MAX, isTaper,
+} from '@shared/lib/schedule';
 import { isAsNeeded } from '@shared/lib/constants';
 import { parseDate, formatDateStr as formatDate } from '../../../lib/dateHelpers';
 
 const FREQ_OPTIONS = Object.entries(MEDICATION_FREQ_LABELS).map(([value, label]) => ({ value, label }));
 const TYPE_OPTIONS = Object.entries(MEDICATION_TYPE_LABELS).map(([value, label]) => ({ value, label }));
+const STEP_INTERVAL_OPTIONS = TAPER_INTERVAL_HOURS.map((h) => ({ value: String(h), label: TAPER_INTERVAL_LABELS[h] ?? `${h} h` }));
+const REPEAT_HOUR_OPTIONS = Array.from({ length: REPEAT_HOURS_MAX - REPEAT_HOURS_MIN + 1 }, (_, i) => i + REPEAT_HOURS_MIN);
 
 const SCHEDULE_MODE_OPTIONS = [
   {
@@ -78,6 +88,8 @@ export default function CareItemScreen() {
   const [error, setError] = useState<string | null>(null);
   const [showPresets, setShowPresets] = useState(false);
   const [firstDoseGiven, setFirstDoseGiven] = useState(true);
+  // "More options" opens by itself when the item already uses one of them
+  const [showMore, setShowMore] = useState(false);
 
   // Per-user push mute (PRD-actionable-notifications Phase C) — edit mode only
   const [muted, setMuted] = useState(false);
@@ -100,6 +112,11 @@ export default function CareItemScreen() {
         if (isEdit && medId) {
           const med = await api.getMedication(medId);
           setFields(hydrateFromMedication(med));
+          setShowMore(Boolean(
+            (med.end_date && !isTaper(med.frequency))
+            || med.doses_remaining != null || med.refill_alert_threshold != null
+            || (med.schedule_mode === 'interval' && med.frequency !== 'custom'),
+          ));
           setMuted(med.muted === 1);
           setDoses(med.doses ?? []);
           const c = await api.getCat(med.cat_id);
@@ -130,8 +147,26 @@ export default function CareItemScreen() {
     setShowPresets(false);
   }
 
+  const asNeeded = isAsNeeded(fields.frequency);
+  const taper = isTaper(fields.frequency);
   // Create-mode only: ask whether the first dose was already given for past start dates
-  const showPastStartPrompt = !isEdit && !isAsNeeded(fields.frequency) && isPastStartDate(fields.startDate);
+  const showPastStartPrompt = !isEdit && !asNeeded && !taper && isPastStartDate(fields.startDate);
+
+  const setStep = (index: number, patch: Partial<StepFields>) =>
+    setFields(prev => ({ ...prev, steps: prev.steps.map((st, i) => (i === index ? { ...st, ...patch } : st)) }));
+  const addStep = () =>
+    setFields(prev => {
+      // A new step starts from the previous one — in a taper usually one thing changes.
+      const last = prev.steps[prev.steps.length - 1];
+      return { ...prev, steps: [...prev.steps, last ? { ...last, days: '' } : { ...EMPTY_STEP }] };
+    });
+  const removeStep = (index: number) =>
+    setFields(prev => ({ ...prev, steps: prev.steps.filter((_, i) => i !== index) }));
+
+  const summary = describeCareItemSchedule(fields, {
+    time: (t) => formatTimeFromParts(t, prefs),
+    date: (d) => formatDateShort(d, prefs),
+  });
 
   // Resolved doses (given / skipped / missed), most recent first
   const doseHistory = doses
@@ -357,8 +392,8 @@ export default function CareItemScreen() {
           </View>
         )}
 
-        {/* Medication details + Schedule combined */}
-        <SectionCard title="Details">
+        {/* 1. What */}
+        <SectionCard title="What">
           <FieldLabel label="Name" />
           <StyledInput
             value={fields.name}
@@ -367,119 +402,177 @@ export default function CareItemScreen() {
             maxLength={200}
           />
 
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <FieldLabel label="Type" />
-              <PillPicker
-                options={TYPE_OPTIONS}
-                value={fields.type}
-                onChange={v => setField("type", v)}
-              />
-            </View>
-          </View>
+          <FieldLabel label="Type" />
+          <PillPicker
+            options={TYPE_OPTIONS}
+            value={fields.type}
+            onChange={v => setField("type", v)}
+          />
 
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <FieldLabel label="Dose" />
-              <StyledInput
-                value={fields.dose}
-                onChangeText={v => setField("dose", v)}
-                placeholder="e.g. 2.5mg"
-                maxLength={100}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <FieldLabel label="Frequency" />
-              <PillPicker
-                options={FREQ_OPTIONS}
-                value={fields.frequency}
-                onChange={v => setFields(prev => ({ ...prev, frequency: v, scheduleMode: defaultScheduleMode(v) }))}
-              />
-            </View>
-          </View>
-
-          {fields.frequency === 'custom' && (
-            <>
-              <FieldLabel label={`Interval (every ${fields.frequencyDays || '?'} days)`} />
-              <StyledInput
-                value={fields.frequencyDays}
-                onChangeText={v => setField("frequencyDays", v)}
-                keyboardType="number-pad"
-                placeholder="30"
-              />
-            </>
-          )}
-
-          <FieldLabel label={isAsNeeded(fields.frequency) ? "When to give" : "Notes"} />
+          <FieldLabel label={asNeeded ? "When to give" : "Notes"} />
           <StyledInput
             value={fields.notes}
             onChangeText={v => setField("notes", v)}
-            placeholder={isAsNeeded(fields.frequency) ? "e.g. If hiding or refusing food" : "e.g. Give with food"}
+            placeholder={asNeeded ? "e.g. If hiding or refusing food" : "e.g. Give with food"}
             maxLength={1000}
             multiline
           />
         </SectionCard>
 
-        {/* Schedule — hidden for as-needed items */}
-        {!isAsNeeded(fields.frequency) && (
+        {/* 2. Schedule — one choice, then only what that choice needs */}
         <SectionCard title="Schedule">
-          {scheduleModeApplies(fields.frequency) && (
-            <View>
-              <FieldLabel label="After a dose is given" />
-              <View style={{ gap: 8, marginTop: 8 }}>
-                {SCHEDULE_MODE_OPTIONS.map((opt) => {
-                  const active = fields.scheduleMode === opt.value;
+          <FieldLabel label="How often" />
+          <PillPicker
+            options={FREQ_OPTIONS}
+            value={fields.frequency}
+            onChange={v => setFields(prev => changeFrequency(prev, v))}
+          />
+
+          {fields.frequency === 'monthly' && (
+            <>
+              <FieldLabel label="Day of the month" />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => {
+                  const active = fields.dayOfMonth === d;
                   return (
                     <Pressable
-                      key={opt.value}
-                      onPress={() => setField("scheduleMode", opt.value)}
+                      key={d}
+                      onPress={() => setField("dayOfMonth", d)}
                       accessibilityRole="radio"
                       accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Day ${d}`}
                       style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                        borderRadius: 12,
-                        backgroundColor: active ? 'rgba(192,132,252,0.12)' : colors.surface,
-                        borderWidth: active ? 1.5 : 1,
-                        borderColor: active ? 'rgba(192,132,252,0.5)' : colors.rim,
-                        minHeight: 44,
-                        justifyContent: 'center',
+                        width: 40, height: 40, borderRadius: 10,
+                        alignItems: 'center', justifyContent: 'center',
+                        backgroundColor: active ? colors.brand : colors.surface,
+                        borderWidth: 1, borderColor: active ? colors.brand : colors.rim,
                       }}
                     >
-                      <Text style={{ fontSize: 14, fontWeight: '600', color: active ? colors.lavender : colors.ink }}>
-                        {opt.title}
-                      </Text>
-                      <Text style={{ fontSize: 12, color: colors.inkDim, marginTop: 2 }}>
-                        {opt.helper}
+                      <Text style={{ fontSize: 14, fontWeight: active ? '700' : '500', color: active ? colors.brandOn : colors.ink }}>
+                        {d}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
-            </View>
+            </>
           )}
 
+          {fields.frequency === 'custom' && (
+            <>
+              <FieldLabel label="Days between doses" />
+              <StyledInput
+                value={fields.frequencyDays}
+                onChangeText={v => setField("frequencyDays", v)}
+                keyboardType="number-pad"
+                placeholder="e.g. 3"
+              />
+            </>
+          )}
+
+          {taper ? (
+            <>
+              <FieldLabel label="Steps" />
+              <Text style={{ fontSize: 12, color: colors.inkDim, marginTop: -6 }}>
+                Enter the course as prescribed, one step per change. Each step follows the one before it.
+              </Text>
+              {fields.steps.map((st, i) => (
+                <View
+                  key={i}
+                  style={{
+                    borderRadius: 12, padding: 12, gap: 10,
+                    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.rim,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: colors.lavender }}>
+                      Step {i + 1}{i > 0 ? ' — then' : ''}
+                    </Text>
+                    {fields.steps.length > 1 && (
+                      <Pressable
+                        onPress={() => removeStep(i)}
+                        accessibilityLabel={`Remove step ${i + 1}`}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      >
+                        <Text style={{ fontSize: 12, color: colors.inkDim }}>Remove</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 2, gap: 6 }}>
+                      <FieldLabel label="Amount" />
+                      <StyledInput
+                        value={st.dose}
+                        onChangeText={v => setStep(i, { dose: v })}
+                        placeholder="e.g. 0.5 ml"
+                        maxLength={100}
+                      />
+                    </View>
+                    <View style={{ flex: 1, gap: 6 }}>
+                      <FieldLabel label="Days" />
+                      <StyledInput
+                        value={st.days}
+                        onChangeText={v => setStep(i, { days: v })}
+                        keyboardType="number-pad"
+                        placeholder="e.g. 4"
+                      />
+                    </View>
+                  </View>
+                  <FieldLabel label="Timing" />
+                  <PillPicker
+                    options={STEP_INTERVAL_OPTIONS}
+                    value={st.everyHours}
+                    onChange={v => setStep(i, { everyHours: v })}
+                  />
+                </View>
+              ))}
+              {fields.steps.length < TAPER_MAX_STEPS && (
+                <Pressable
+                  onPress={addStep}
+                  style={{
+                    paddingVertical: 12, borderRadius: 12, alignItems: 'center', minHeight: 44, justifyContent: 'center',
+                    borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.lavender,
+                  }}
+                >
+                  <Text style={{ color: colors.lavender, fontSize: 14, fontWeight: '600' }}>+ Add a step</Text>
+                </Pressable>
+              )}
+            </>
+          ) : (
+            <>
+              <FieldLabel label="Dose amount (optional)" />
+              <StyledInput
+                value={fields.dose}
+                onChangeText={v => setField("dose", v)}
+                placeholder="e.g. 2.5mg or 1 tube"
+                maxLength={100}
+              />
+            </>
+          )}
+
+          {!asNeeded && (
+          <>
           <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <FieldLabel label="Start date" />
+            <View style={{ flex: 1, gap: 6 }}>
+              <FieldLabel label={taper ? "First dose on" : "Start date"} />
               <DatePickerField
                 value={fields.startDate}
-                onChange={v => setField("startDate", v)}
+                onChange={v => setFields(prev => changeStartDate(prev, v))}
                 show={showStartPicker}
                 onToggle={() => setShowStartPicker((v) => !v)}
               />
             </View>
-            <View style={{ flex: 1 }}>
-              <FieldLabel label="Reminder time" />
+            <View style={{ flex: 1, gap: 6 }}>
+              <FieldLabel label={taper ? "At" : "Reminder time"} />
               <Pressable
                 onPress={() => setShowTimePicker((v) => !v)}
                 style={{
-                  backgroundColor: colors.card,
+                  backgroundColor: colors.surface,
                   borderWidth: 1,
                   borderColor: showTimePicker ? colors.lavender : colors.rim,
-                  borderRadius: 12,
-                  paddingHorizontal: 16,
-                  paddingVertical: 12,
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
                   minHeight: 44,
                   justifyContent: 'center',
                 }}
@@ -569,71 +662,181 @@ export default function CareItemScreen() {
               </View>
             </View>
           )}
+          </>
+          )}
 
-          <FieldLabel label="Stop date (blank = ongoing)" />
-          <DatePickerField
-            value={fields.endDate}
-            onChange={v => setField("endDate", v)}
-            show={showEndPicker}
-            onToggle={() => setShowEndPicker((v) => !v)}
-            placeholder="No end date"
-            allowClear
-          />
-
-          <FieldLabel label="Course length (total doses, blank = ongoing)" />
-          <StyledInput
-            value={fields.dosesTotal}
-            onChangeText={v => setField("dosesTotal", v)}
-            keyboardType="number-pad"
-            placeholder="e.g. 14 for a 14-day course"
-          />
-        </SectionCard>
-        )}
-
-        {/* Stock tracking — hidden for as-needed items */}
-        {!isAsNeeded(fields.frequency) && (
-        <SectionCard title="Stock tracking (optional)">
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <FieldLabel label="In stock" />
-              <StyledInput
-                value={fields.dosesRemaining}
-                onChangeText={v => setField("dosesRemaining", v)}
-                keyboardType="number-pad"
-                placeholder="e.g. 3"
-              />
+          {summary ? (
+            <View
+              accessibilityRole="summary"
+              style={{
+                paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12,
+                backgroundColor: colors.brandGlow, borderWidth: 1, borderColor: colors.rim,
+              }}
+            >
+              <Text testID="schedule-summary" style={{ fontSize: 14, lineHeight: 20, color: colors.ink }}>{summary}</Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <FieldLabel label="Refill alert at" />
-              <StyledInput
-                value={fields.refillThreshold}
-                onChangeText={v => setField("refillThreshold", v)}
-                keyboardType="number-pad"
-                placeholder="e.g. 2"
-              />
-            </View>
-          </View>
+          ) : null}
         </SectionCard>
-        )}
 
-        {/* Mute reminders — edit mode only, per-user push mute */}
-        {isEdit && (
+        {/* 3. Reminders */}
+        {!asNeeded && (
           <SectionCard title="Reminders">
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.ink, fontSize: 14, fontWeight: '500' }}>Mute reminders for me</Text>
+                <Text style={{ color: colors.ink, fontSize: 14, fontWeight: '500' }}>Important {'—'} keep reminding me</Text>
                 <Text style={{ color: colors.inkDim, fontSize: 12, marginTop: 2 }}>
-                  Silences this item's reminders for you only — the schedule and other members are unaffected.
+                  If a dose isn't marked given or skipped, the reminder repeats until it is. Leave off for things like weigh-ins.
                 </Text>
               </View>
               <Switch
-                value={muted}
-                onValueChange={toggleMute}
-                disabled={savingMute}
+                value={fields.important}
+                onValueChange={v => setField("important", v)}
                 trackColor={{ true: colors.lavender, false: colors.surface }}
-                accessibilityLabel="Mute reminders for me"
+                accessibilityLabel="Important, keep reminding me"
               />
             </View>
+
+            {fields.important && (
+              <>
+                <FieldLabel label={`Remind again every ${fields.repeatHours} ${fields.repeatHours === '1' ? 'hour' : 'hours'}`} />
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+                >
+                  {REPEAT_HOUR_OPTIONS.map((h) => {
+                    const active = fields.repeatHours === String(h);
+                    return (
+                      <Pressable
+                        key={h}
+                        onPress={() => setField("repeatHours", String(h))}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={`Every ${h} ${h === 1 ? 'hour' : 'hours'}`}
+                        style={{
+                          minWidth: 44, height: 40, paddingHorizontal: 10, borderRadius: 10,
+                          alignItems: 'center', justifyContent: 'center',
+                          backgroundColor: active ? colors.brand : colors.surface,
+                          borderWidth: 1, borderColor: active ? colors.brand : colors.rim,
+                        }}
+                      >
+                        <Text style={{ fontSize: 14, fontWeight: active ? '700' : '500', color: active ? colors.brandOn : colors.ink }}>
+                          {h}h
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Text style={{ color: colors.inkDim, fontSize: 12 }}>
+                  Snoozing pauses the repeats; quiet hours hold them until morning.
+                </Text>
+              </>
+            )}
+
+            {isEdit && (
+              <View style={{
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.rim,
+              }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.ink, fontSize: 14, fontWeight: '500' }}>Mute reminders for me</Text>
+                  <Text style={{ color: colors.inkDim, fontSize: 12, marginTop: 2 }}>
+                    Silences this item's reminders for you only — the schedule and other members are unaffected.
+                  </Text>
+                </View>
+                <Switch
+                  value={muted}
+                  onValueChange={toggleMute}
+                  disabled={savingMute}
+                  trackColor={{ true: colors.lavender, false: colors.surface }}
+                  accessibilityLabel="Mute reminders for me"
+                />
+              </View>
+            )}
+          </SectionCard>
+        )}
+
+        {/* 4. More options — collapsed unless the item already uses one */}
+        {!asNeeded && (
+          <SectionCard
+            title="More options"
+            subtitle={showMore ? undefined : (taper ? 'Stock tracking' : 'Stop date, stock tracking, what happens after a dose')}
+            expanded={showMore}
+            onToggle={() => setShowMore((v) => !v)}
+          >
+            {scheduleModeApplies(fields.frequency) && (
+              <View>
+                <FieldLabel label="After a dose is given" />
+                <View style={{ gap: 8, marginTop: 8 }}>
+                  {SCHEDULE_MODE_OPTIONS.map((opt) => {
+                    const active = fields.scheduleMode === opt.value;
+                    return (
+                      <Pressable
+                        key={opt.value}
+                        onPress={() => setField("scheduleMode", opt.value)}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: active }}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 10,
+                          borderRadius: 12,
+                          backgroundColor: active ? 'rgba(192,132,252,0.12)' : colors.surface,
+                          borderWidth: active ? 1.5 : 1,
+                          borderColor: active ? 'rgba(192,132,252,0.5)' : colors.rim,
+                          minHeight: 44,
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Text style={{ fontSize: 14, fontWeight: '600', color: active ? colors.lavender : colors.ink }}>
+                          {opt.title}
+                        </Text>
+                        <Text style={{ fontSize: 12, color: colors.inkDim, marginTop: 2 }}>
+                          {opt.helper}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            {!taper && (
+              <>
+                <FieldLabel label="Stop date (blank = ongoing)" />
+                <DatePickerField
+                  value={fields.endDate}
+                  onChange={v => setField("endDate", v)}
+                  show={showEndPicker}
+                  onToggle={() => setShowEndPicker((v) => !v)}
+                  placeholder="No end date"
+                  allowClear
+                />
+              </>
+            )}
+
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <View style={{ flex: 1, gap: 6 }}>
+                <FieldLabel label="Doses in stock" />
+                <StyledInput
+                  value={fields.dosesRemaining}
+                  onChangeText={v => setField("dosesRemaining", v)}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 3"
+                />
+              </View>
+              <View style={{ flex: 1, gap: 6 }}>
+                <FieldLabel label="Refill alert at" />
+                <StyledInput
+                  value={fields.refillThreshold}
+                  onChangeText={v => setField("refillThreshold", v)}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 2"
+                />
+              </View>
+            </View>
+            <Text style={{ color: colors.inkDim, fontSize: 12 }}>
+              Each dose marked given takes one from stock; you're alerted when it falls to the refill number.
+            </Text>
           </SectionCard>
         )}
 
@@ -658,7 +861,7 @@ export default function CareItemScreen() {
                   }}
                 >
                   <Text style={{ fontSize: 13, color: colors.inkMid }}>
-                    {formatDueAt(d.due_at, prefs)}
+                    {formatDueAt(d.due_at, prefs)}{d.dose_amount ? ` \u00B7 ${d.dose_amount}` : ''}
                   </Text>
                   <Text style={{ fontSize: 13, fontWeight: '600', color: status.color }}>
                     {status.label}
@@ -733,6 +936,7 @@ function DatePickerField({
   allowClear?: boolean;
 }) {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   const dateValue = value ? parseDate(value) : new Date();
 
   return (
@@ -778,7 +982,8 @@ function DatePickerField({
           value={dateValue}
           mode="date"
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          themeVariant="dark"
+          themeVariant={themeMode}
+          textColor={colors.ink}
           onChange={(_event, selected) => {
             if (Platform.OS === 'android') onToggle();
             if (selected) onChange(formatDate(selected));
@@ -790,9 +995,27 @@ function DatePickerField({
   );
 }
 
-function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
+function SectionCard({
+  title, children, subtitle, expanded, onToggle,
+}: {
+  title: string;
+  children: React.ReactNode;
+  /** Shown under the title of a collapsible card while it is closed. */
+  subtitle?: string;
+  /** When `onToggle` is given the card collapses; `expanded` says whether it is open. */
+  expanded?: boolean;
+  onToggle?: () => void;
+}) {
   const colors = useThemeColors();
   const { rv } = useResponsiveLayout();
+  const titleStyle = {
+    fontSize: 11,
+    fontWeight: '700' as const,
+    color: colors.inkMid,
+    textTransform: 'uppercase' as const,
+    letterSpacing: 1,
+  };
+  const open = onToggle ? expanded === true : true;
   return (
     <View style={{
       backgroundColor: 'rgba(192,132,252,0.04)',
@@ -803,16 +1026,23 @@ function SectionCard({ title, children }: { title: string; children: React.React
       marginBottom: 16,
       gap: 12,
     }}>
-      <Text style={{
-        fontSize: 11,
-        fontWeight: '700',
-        color: colors.inkMid,
-        textTransform: 'uppercase',
-        letterSpacing: 1,
-      }}>
-        {title}
-      </Text>
-      {children}
+      {onToggle ? (
+        <Pressable
+          onPress={onToggle}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={titleStyle}>{title}</Text>
+            {subtitle ? <Text style={{ fontSize: 12, color: colors.inkDim, marginTop: 4 }}>{subtitle}</Text> : null}
+          </View>
+          <Text style={{ color: colors.inkDim, fontSize: 13 }}>{open ? '▲' : '▼'}</Text>
+        </Pressable>
+      ) : (
+        <Text style={titleStyle}>{title}</Text>
+      )}
+      {open ? children : null}
     </View>
   );
 }
@@ -841,12 +1071,15 @@ function StyledInput(props: {
   multiline?: boolean;
 }) {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   return (
     <TextInput
       value={props.value}
       onChangeText={props.onChangeText}
       placeholder={props.placeholder}
       placeholderTextColor={colors.inkDim}
+      keyboardAppearance={themeMode}
+      selectionColor={colors.brand}
       maxLength={props.maxLength}
       keyboardType={props.keyboardType ?? 'default'}
       multiline={props.multiline}

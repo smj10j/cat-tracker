@@ -429,41 +429,26 @@ auth.put('/auth/me', requireAuth, async (c) => {
       'UPDATE users SET timezone = ? WHERE id = ?'
     ).bind(body.timezone, userId).run()
 
-    // Lazy migration: regenerate future doses when timezone is set for the first time
-    if (!existing?.timezone) {
-      const {
-        generateDoses, insertDoses, windowEnd90,
-        generationWindowStart, effectiveAnchorStart,
-      } = await import('./medications')
+    // Doses are stored in UTC at the owner's local reminder time, so whenever
+    // the timezone changes the future doses must move with it. Reconciling
+    // (not just inserting) is what keeps an item from being due twice, an hour
+    // or more apart, after a trip or a device in another zone
+    // (PRD-care-schedules § Root cause of #3).
+    if (existing?.timezone !== body.timezone) {
+      const { syncFutureDoses, SCHEDULE_COLUMNS } = await import('./medications')
       const meds = await c.env.DB.prepare(
-        `SELECT id, start_date, reminder_time, frequency, frequency_days, end_date, schedule_mode
-         FROM medications WHERE user_id = ? AND is_active = 1`
-      ).bind(userId).all<{
-        id: string; start_date: string; reminder_time: string;
-        frequency: string; frequency_days: number | null; end_date: string | null;
-        schedule_mode: string | null;
-      }>()
+        `SELECT ${SCHEDULE_COLUMNS} FROM medications m
+         WHERE m.user_id = ? AND m.is_active = 1 AND m.frequency != 'as_needed'`
+      ).bind(userId).all<import('./medications').ScheduleMed>()
 
-      const todayStr = new Date().toISOString().slice(0, 10)
+      // First time a timezone is set: today's naive-local doses are regenerated
+      // in UTC too (lazy migration). A later change only moves what is still ahead.
+      const firstTime = !existing?.timezone
+      const from = firstTime
+        ? `${new Date().toISOString().slice(0, 10)} 00:00:00`
+        : new Date().toISOString().replace('T', ' ').slice(0, 19)
       for (const med of meds.results) {
-        // Delete future unadministered/unskipped doses
-        await c.env.DB.prepare(
-          `DELETE FROM medication_doses
-           WHERE medication_id = ? AND administered_at IS NULL AND skipped = 0
-             AND due_at >= ?`
-        ).bind(med.id, `${todayStr} 00:00:00`).run()
-
-        // Regenerate with UTC conversion, honoring interval re-anchoring and
-        // the one-interval generation window.
-        const anchor = await effectiveAnchorStart(c.env.DB, med, body.timezone)
-        const doses = generateDoses(
-          med.id, anchor, med.reminder_time,
-          med.frequency, med.frequency_days, med.end_date,
-          windowEnd90(), body.timezone,
-          generationWindowStart(med.frequency, med.frequency_days, body.timezone),
-        )
-        const futureDoses = doses.filter(d => d.due_at >= `${todayStr} 00:00:00`)
-        await insertDoses(c.env.DB, futureDoses)
+        await syncFutureDoses(c.env.DB, med, body.timezone, from, firstTime)
       }
     }
   }

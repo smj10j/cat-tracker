@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { getCat, getMedications, CARE_TYPE_ICONS, type Cat, type Medication } from '../lib/api'
 import { catAge } from '@shared/lib/dates'
-import { formatSexNeuter, formatTimeFromParts, formatFreqShort } from '@shared/lib/formatting'
+import { formatSexNeuter, formatTimeFromParts, formatFreqShort, currentDoseAmount } from '@shared/lib/formatting'
 import { isAsNeeded } from '@shared/lib/constants'
+import { taperPlanNote } from '@shared/lib/schedule'
+import { formatDateShort } from '@shared/lib/preferences'
 import { usePreferences } from '../contexts/PreferencesContext'
 import CatAvatar from '../components/CatAvatar'
 
@@ -123,11 +125,14 @@ export default function SitterView() {
                           <div className="flex-1 min-w-0">
                             <div className="text-sm text-ink">
                               <span className="font-semibold">{med.name}</span>
-                              {med.dose && <span className="text-ink-dim"> — {med.dose}</span>}
+                              {currentDoseAmount(med) && <span className="text-ink-dim"> — {currentDoseAmount(med)}</span>}
                               {med.frequency !== 'daily' && (
-                                <span className="text-ink-dim text-xs"> ({formatFreqShort(med.frequency, med.frequency_days)})</span>
+                                <span className="text-ink-dim text-xs"> ({formatFreqShort(med.frequency, med.frequency_days, med.day_of_month)})</span>
                               )}
                             </div>
+                            {taperPlanNote(med, d => formatDateShort(d, prefs)) && (
+                              <p className="text-xs text-ink-mid mt-0.5">{taperPlanNote(med, d => formatDateShort(d, prefs))}</p>
+                            )}
                             {med.notes && <p className="text-xs text-ink-dim mt-0.5">{med.notes}</p>}
                           </div>
                         </div>

@@ -7,8 +7,10 @@ import * as Sharing from 'expo-sharing';
 import { api, CARE_TYPE_ICONS } from '../../../lib/api';
 import type { Cat, Medication } from '../../../lib/api';
 import { catAge } from '@shared/lib/dates';
-import { formatSexNeuter, formatTimeFromParts, formatFreqShort } from '@shared/lib/formatting';
+import { formatSexNeuter, formatTimeFromParts, formatFreqShort, currentDoseAmount } from '@shared/lib/formatting';
 import { isAsNeeded } from '@shared/lib/constants';
+import { taperPlanNote } from '@shared/lib/schedule';
+import { formatDateShort } from '@shared/lib/preferences';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { useResponsiveLayout } from '../../../hooks/useResponsiveLayout';
 import { ResponsiveContainer } from '../../../components/ResponsiveContainer';
@@ -186,13 +188,18 @@ export default function SitterScreen() {
                             <View style={{ flex: 1, minWidth: 0 }}>
                               <Text style={{ fontSize: 14, color: colors.ink }}>
                                 <Text style={{ fontWeight: '600' }}>{med.name}</Text>
-                                {med.dose ? <Text style={{ color: colors.inkDim }}> {'—'} {med.dose}</Text> : null}
+                                {currentDoseAmount(med) ? <Text style={{ color: colors.inkDim }}> {'—'} {currentDoseAmount(med)}</Text> : null}
                                 {med.frequency !== 'daily' ? (
                                   <Text style={{ color: colors.inkDim, fontSize: 12 }}>
-                                    {' '}({formatFreqShort(med.frequency, med.frequency_days)})
+                                    {' '}({formatFreqShort(med.frequency, med.frequency_days, med.day_of_month)})
                                   </Text>
                                 ) : null}
                               </Text>
+                              {taperPlanNote(med, (d) => formatDateShort(d, prefs)) ? (
+                                <Text style={{ fontSize: 12, color: colors.inkMid, marginTop: 2 }}>
+                                  {taperPlanNote(med, (d) => formatDateShort(d, prefs))}
+                                </Text>
+                              ) : null}
                               {med.notes ? (
                                 <Text style={{ fontSize: 12, color: colors.inkDim, marginTop: 2 }}>{med.notes}</Text>
                               ) : null}
@@ -335,12 +342,15 @@ function buildSitterHtml(
             const rows = items
               .map((m) => {
                 const icon = CARE_TYPE_ICONS[m.type] ?? '📅';
-                const dose = m.dose ? ` <span class="dim">— ${escapeHtml(m.dose)}</span>` : '';
+                const amount = currentDoseAmount(m);
+                const dose = amount ? ` <span class="dim">— ${escapeHtml(amount)}</span>` : '';
                 const freq =
                   m.frequency !== 'daily'
-                    ? ` <span class="dim small">(${escapeHtml(formatFreqShort(m.frequency, m.frequency_days))})</span>`
+                    ? ` <span class="dim small">(${escapeHtml(formatFreqShort(m.frequency, m.frequency_days, m.day_of_month))})</span>`
                     : '';
-                const notes = m.notes ? `<p class="notes">${escapeHtml(m.notes)}</p>` : '';
+                const plan = taperPlanNote(m, (d) => formatDateShort(d, prefs));
+                const notes = (plan ? `<p class="notes">${escapeHtml(plan)}</p>` : '')
+                  + (m.notes ? `<p class="notes">${escapeHtml(m.notes)}</p>` : '');
                 return `<div class="row"><span class="icon">${icon}</span><div class="body"><p><strong>${escapeHtml(m.name)}</strong>${dose}${freq}</p>${notes}</div></div>`;
               })
               .join('');

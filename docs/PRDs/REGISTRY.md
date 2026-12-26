@@ -58,7 +58,8 @@
 | [PRD-notes-journal.md](PRD-notes-journal.md) | Observations Journal | `Implemented` | 2026-07-02 |
 | [PRD-actionable-notifications.md](PRD-actionable-notifications.md) | Actionable Notifications & Daily Digest | `Implemented` | 2026-07-02 |
 | [PRD-trend-window.md](PRD-trend-window.md) | Trend Evaluation Window — Stale Alerts After a Resolved Loss | `Implemented` | 2026-08-21 |
-| [PRD-aura-api.md](PRD-aura-api.md) | A Narrow API for Aura | `Approved` | 2026-12-26 |
+| [PRD-aura-api.md](PRD-aura-api.md) | A Narrow API for Aura | `Implemented` | 2026-12-26 |
+| [PRD-care-schedules.md](PRD-care-schedules.md) | Care Schedules v2 — Calendar-Monthly, Tapers, Persistent Reminders | `Implemented` | 2026-12-26 |
 | [PRD-onboarding.md](PRD-onboarding.md) | First-Run Onboarding & Empty-State Guidance | `Draft` | 2026-07-02 |
 | [PRD-sitter-live-link.md](PRD-sitter-live-link.md) | Sitter Live Share Link | `Draft` | 2026-07-02 |
 | [PRD-ios-widgets.md](PRD-ios-widgets.md) | iOS Widgets & Siri Shortcuts | `Draft` | 2026-07-02 |
@@ -909,12 +910,25 @@ Nothing rejected yet.
 
 | | |
 |---|---|
-| **Status** | `Approved` |
+| **Status** | `Implemented` |
 | **Last updated** | 2026-12-26 |
 
 **Problem:** Aura, a private home screen of the owner's, should show and note feeds, doses and weights; a session is too much to give it.
 
 **Built, not yet deployed:** `/aura/v1/` with its own token, for one household: the day, a feed, a dose, a weight, and taking one back within ten minutes. Mark `Implemented` once it is deployed.
+
+---
+
+### PRD-care-schedules.md — Care Schedules v2
+
+| | |
+|---|---|
+| **Status** | `Implemented` |
+| **Last updated** | 2026-12-26 |
+
+**Problem:** Monthly items drift (30-day interval); reminders duplicated an hour apart after a timezone change; a missed reminder never repeats; tapering courses can't be entered; the care-item form grew by accretion; entry fields wash out on iPad.
+
+**Scope:** `day_of_month` for calendar-monthly; `taper` frequency with `schedule_steps` and per-dose amounts; `important` + `repeat_hours` persistent reminders; one dose-reconcile routine used by cron, timezone change, edits and re-anchoring; restructured form on web + iOS; iPad contrast fixes. Approved by owner request 2026-12-26.
 
 ---
 

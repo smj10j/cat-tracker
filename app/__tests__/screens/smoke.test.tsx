@@ -555,28 +555,84 @@ describe('CareItem screen', () => {
     expect(container.innerHTML).toContain('Luna');
   });
 
-  it('renders the schedule mode control with both options', async () => {
+  const press = async (text: string | RegExp) => {
+    await act(async () => { fireEvent.click(screen.getByText(text)); });
+  };
+
+  it('keeps advanced options out of the way until asked', async () => {
     await renderScreen(CareItem);
+    expect(screen.queryByText('After a dose is given')).toBeNull();
+    expect(screen.queryByText('Doses in stock')).toBeNull();
+    expect(screen.queryByText(/Course length/)).toBeNull(); // removed: it never affected the schedule
+    await press('More options');
+    expect(screen.getByText('Doses in stock')).toBeTruthy();
+  });
+
+  it('offers the after-a-dose choice for every-N-days under More options', async () => {
+    await renderScreen(CareItem);
+    await press('Every N days');
+    await press('More options');
     expect(screen.getByText('After a dose is given')).toBeTruthy();
     expect(screen.getByText('Stick to schedule')).toBeTruthy();
     expect(screen.getByText('Restart the interval')).toBeTruthy();
   });
 
-  it('keeps the schedule mode control when custom frequency is selected', async () => {
+  it('has no after-a-dose choice for monthly, and no schedule options at all for as-needed', async () => {
     await renderScreen(CareItem);
-    await act(async () => {
-      fireEvent.click(screen.getByText('Custom interval'));
-    });
-    expect(screen.getByText('After a dose is given')).toBeTruthy();
-    expect(screen.getByText('Restart the interval')).toBeTruthy();
+    await press('More options');
+    expect(screen.queryByText('After a dose is given')).toBeNull(); // default is monthly: pinned to its day
+    await press('As needed');
+    expect(screen.queryByText('More options')).toBeNull();
+    expect(screen.queryByText(/keep reminding me/)).toBeNull();
+    expect(screen.getByTestId('schedule-summary').textContent).toMatch(/No schedule and no reminders/);
   });
 
-  it('hides the schedule mode control for as-needed frequency', async () => {
+  it('monthly: picks the day of the month and says it in plain words', async () => {
     await renderScreen(CareItem);
-    await act(async () => {
-      fireEvent.click(screen.getByText('As needed (no schedule)'));
-    });
-    expect(screen.queryByText('After a dose is given')).toBeNull();
+    expect(screen.getByText('Day of the month')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByLabelText('Day 1')); });
+    expect(screen.getByTestId('schedule-summary').textContent).toMatch(/^On the 1st of every month at /);
+
+    await press('Weekly');
+    expect(screen.queryByText('Day of the month')).toBeNull();
+  });
+
+  it('tapering: steps replace the single dose, and the summary reads back the course', async () => {
+    const { container } = await renderScreen(CareItem);
+    await press('Tapering / steps');
+    expect(screen.queryByText('Dose amount (optional)')).toBeNull();
+    expect(screen.getByText('Step 1')).toBeTruthy();
+    expect(screen.queryByTestId('schedule-summary')).toBeNull(); // incomplete: nothing to say yet
+
+    const type = async (placeholder: string, value: string, index = 0) => {
+      const input = container.querySelectorAll(`[placeholder="${placeholder}"]`)[index]!;
+      await act(async () => { fireEvent.change(input, { target: { value } }); });
+    };
+    await type('e.g. 0.5 ml', '0.5 ml');
+    await type('e.g. 4', '4');
+    await act(async () => { fireEvent.click(screen.getAllByText('Every 12 hours')[0]!); });
+    expect(screen.getByTestId('schedule-summary').textContent)
+      .toMatch(/^0\.5 ml every 12 hours for 4 days\. 8 doses over 4 days, first at /);
+
+    await press('+ Add a step');
+    expect(screen.getByText(/Step 2/)).toBeTruthy();
+    await type('e.g. 4', '4', 1);
+    await act(async () => { fireEvent.click(screen.getAllByText('Once a day')[1]!); });
+    expect(screen.getByTestId('schedule-summary').textContent)
+      .toMatch(/^0\.5 ml every 12 hours for 4 days, then 0\.5 ml once a day for 4 days\. 12 doses over 8 days/);
+  });
+
+  it('important: off by default; turning it on offers 1–24 hours, defaulting to 6', async () => {
+    await renderScreen(CareItem);
+    expect(screen.getByText(/keep reminding me/)).toBeTruthy();
+    expect(screen.queryByText(/Remind again every/)).toBeNull();
+
+    await act(async () => { fireEvent.click(screen.getByLabelText('Important, keep reminding me')); });
+    expect(screen.getByText('Remind again every 6 hours')).toBeTruthy();
+    expect(screen.getByLabelText('Every 1 hour')).toBeTruthy();
+    expect(screen.getByLabelText('Every 24 hours')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByLabelText('Every 3 hours')); });
+    expect(screen.getByText('Remind again every 3 hours')).toBeTruthy();
   });
 
   it('shows the past-start-date prompt in create mode when a past date is picked', async () => {

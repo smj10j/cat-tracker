@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS medications (
   name                   TEXT NOT NULL,
   type                   TEXT NOT NULL DEFAULT 'other',
   dose                   TEXT,
-  frequency              TEXT NOT NULL,     -- 'daily'|'twice_daily'|'weekly'|'monthly'|'custom'
+  frequency              TEXT NOT NULL,     -- 'as_needed'|'daily'|'twice_daily'|'weekly'|'monthly'|'custom'|'taper'
   frequency_days         INTEGER,           -- for 'custom' frequency
   reminder_time          TEXT NOT NULL DEFAULT '09:00',  -- HH:MM local time
   start_date             TEXT NOT NULL,     -- YYYY-MM-DD
@@ -104,11 +104,20 @@ CREATE TABLE IF NOT EXISTS medications (
   doses_remaining        INTEGER,           -- null = not tracking stock
   refill_alert_threshold INTEGER,           -- alert when doses_remaining <= this
   schedule_mode          TEXT NOT NULL DEFAULT 'fixed',  -- 'fixed' = doses anchored to start_date; 'interval' = re-anchor from last given dose
+  day_of_month           INTEGER,           -- 1-31: with frequency 'monthly', the calendar day (last day of a shorter month); NULL = legacy 30-day interval
+  schedule_steps         TEXT,              -- frequency 'taper': JSON [{dose, every_hours, days}]
+  important              INTEGER NOT NULL DEFAULT 0,  -- 1 = repeat the reminder every repeat_hours until given/skipped
+  repeat_hours           INTEGER NOT NULL DEFAULT 6,  -- 1-24
   created_at             TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at             TEXT NOT NULL DEFAULT (datetime('now'))
 );
 -- Migration 2026-07-02 (care schedule correctness):
 -- ALTER TABLE medications ADD COLUMN schedule_mode TEXT NOT NULL DEFAULT 'fixed';
+-- Migration 2026-12-26 (PRD-care-schedules):
+-- ALTER TABLE medications ADD COLUMN day_of_month INTEGER;
+-- ALTER TABLE medications ADD COLUMN schedule_steps TEXT;
+-- ALTER TABLE medications ADD COLUMN important INTEGER NOT NULL DEFAULT 0;
+-- ALTER TABLE medications ADD COLUMN repeat_hours INTEGER NOT NULL DEFAULT 6;
 
 CREATE INDEX IF NOT EXISTS idx_medications_cat ON medications(cat_id);
 CREATE INDEX IF NOT EXISTS idx_medications_user ON medications(user_id, is_active);
@@ -126,6 +135,8 @@ CREATE TABLE IF NOT EXISTS medication_doses (
   followup_sent_at     TEXT,           -- set when the single 24h overdue follow-up push was sent
   email_sent_at        TEXT,           -- set when the overdue email fallback was sent
   snoozed_until        TEXT,           -- WP4g: dose deferred until this ISO datetime; cron re-pings once it passes
+  dose_amount          TEXT,           -- this dose's own amount (taper steps); NULL = the care item's dose
+  last_reminder_at     TEXT,           -- last repeat push for an important item (PRD-care-schedules C)
   created_at           TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(medication_id, due_at)       -- idempotent cron insertion via INSERT OR IGNORE
 );
@@ -136,6 +147,9 @@ CREATE TABLE IF NOT EXISTS medication_doses (
 -- ALTER TABLE medication_doses ADD COLUMN email_sent_at TEXT;
 -- Migration 2026-07-02 (WP4g actionable notifications — snooze):
 -- ALTER TABLE medication_doses ADD COLUMN snoozed_until TEXT;
+-- Migration 2026-12-26 (PRD-care-schedules):
+-- ALTER TABLE medication_doses ADD COLUMN dose_amount TEXT;
+-- ALTER TABLE medication_doses ADD COLUMN last_reminder_at TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_doses_medication ON medication_doses(medication_id, due_at);
 CREATE INDEX IF NOT EXISTS idx_doses_due ON medication_doses(due_at, administered_at);

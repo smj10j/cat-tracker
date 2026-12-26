@@ -93,8 +93,17 @@ export interface Medication {
   doses_remaining: number | null;
   refill_alert_threshold: number | null;
   schedule_mode?: 'fixed' | 'interval';
+  /** 1–31: with frequency 'monthly', the calendar day doses fall on. Null = legacy 30-day interval. */
+  day_of_month?: number | null;
+  /** JSON array of TaperStep (shared/lib/schedule.ts) when frequency is 'taper'. */
+  schedule_steps?: string | null;
+  /** 1 = keep reminding every `repeat_hours` until the dose is given or skipped. */
+  important?: number;
+  repeat_hours?: number;
   created_at: string;
   updated_at: string;
+  /** Amount of the next pending dose (taper steps); falls back to `dose` when null. */
+  next_dose?: string | null;
   next_due_at?: string | null;
   overdue_count?: number;
   last_given_at?: string | null;
@@ -113,6 +122,8 @@ export interface MedicationDose {
   notes: string | null;
   missed?: number;
   snoozed_until?: string | null;
+  /** This dose's own amount (taper steps); null = the care item's `dose`. */
+  dose_amount?: string | null;
   created_at: string;
 }
 
@@ -202,6 +213,10 @@ export type MedicationInput = {
   doses_remaining?: number | null;
   refill_alert_threshold?: number | null;
   schedule_mode?: 'fixed' | 'interval';
+  day_of_month?: number | null;
+  schedule_steps?: import('./schedule').TaperStep[] | null;
+  important?: boolean;
+  repeat_hours?: number;
   first_dose_given?: boolean;
 };
 

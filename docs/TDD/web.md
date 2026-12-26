@@ -373,6 +373,10 @@ CREATE TABLE IF NOT EXISTS medications (
   is_active              INTEGER NOT NULL DEFAULT 1,
   doses_remaining        INTEGER,           -- null = not tracking stock
   refill_alert_threshold INTEGER,           -- alert when doses_remaining <= this
+  day_of_month           INTEGER,           -- monthly only: 1–31 = pinned to that day; null = legacy every-30-days
+  schedule_steps         TEXT,              -- taper only: JSON [{dose, every_hours, days}]
+  important              INTEGER NOT NULL DEFAULT 0,  -- 1 = repeat the reminder until resolved
+  repeat_hours           INTEGER NOT NULL DEFAULT 6,  -- hours between repeats (1–24)
   created_at             TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at             TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -392,6 +396,8 @@ CREATE TABLE IF NOT EXISTS medication_doses (
   skip_reason          TEXT,
   notes                TEXT,
   notification_sent_at TEXT,               -- set when push notification sent for this dose
+  dose_amount          TEXT,               -- per-dose amount (taper steps); null = use medications.dose
+  last_reminder_at     TEXT,               -- last repeat reminder sent (important items)
   created_at           TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(medication_id, due_at)            -- idempotent cron insertion via INSERT OR IGNORE
 );
@@ -401,6 +407,16 @@ CREATE INDEX IF NOT EXISTS idx_doses_due ON medication_doses(due_at, administere
 
 Doses are pre-generated in a 90-day rolling window by the hourly cron job. `due_at` uses
 `YYYY-MM-DD HH:MM:00` format (space separator, not `T`) for SQLite datetime compatibility.
+
+**One schedule engine (PRD-care-schedules).** `shared/lib/schedule.ts` turns a medication into
+its local wall-clock occurrences (daily/weekly/every-N-days, calendar-monthly on a set day,
+taper steps); the Worker converts them to UTC in the owner's timezone. Every writer —
+create, update, administer (interval re-anchor), the hourly cron, and a timezone change —
+goes through `syncFutureDoses`, which **reconciles** pending future doses with the schedule
+(delete what is off it, insert what is missing, amend amounts) rather than only inserting.
+Insert-only generation is what once left a duplicate set of doses an hour apart after the
+device reported a different timezone for a few days: the old rows were never removed.
+Given, skipped and snoozed doses are never touched by the reconcile.
 
 ### device_tokens
 
@@ -628,8 +644,9 @@ invocation performs the following tasks in order:
 3. **Audit log cleanup** (SEC-15) — `DELETE FROM audit_log WHERE created_at < datetime('now', '-90 days')`
 4. **Rate limit cleanup** (SEC-12) — `DELETE FROM rate_limits WHERE window_start < datetime('now', '-2 hours')`
 5. **Invite expiry** — Marks stale pending household invites as `removed` and clears their token hash
-6. **Dose generation** — Extends the 90-day rolling dose window for all active medications (respects user timezone)
+6. **Dose reconcile** — `syncFutureDoses` for every active scheduled medication: extends the 90-day window and removes pending future doses that are no longer on the schedule (respects user timezone)
 7. **Push notifications** — Finds medication doses due in the current hour window that haven't been notified, groups them by (user, cat), sends Expo push notifications, marks doses as notified, and cleans up stale device tokens
+8. **Persistent reminders** — For medications marked `important`, a dose that was notified and is still neither given nor skipped is notified again every `repeat_hours` (default 6, 1–24) as "Still due: <cat>", until it is resolved. Snoozed doses wait out their snooze, muted items and quiet hours are respected, and a dose stops repeating once a later dose of the same item has come due. Important items are excluded from the one-off 24-hour follow-up.
 
 ---
 

@@ -111,8 +111,12 @@ vi.mock('react-native', () => {
       );
     }),
     Image: mockComponent('Image'),
-    TextInput: React.forwardRef(({ testID, ...props }: any, ref: any) => {
-      return React.createElement('input', { 'data-testid': testID, 'data-component': 'TextInput', ref });
+    // Typable, so screen tests can fill a form: value/onChangeText are wired to the input.
+    TextInput: React.forwardRef(({ testID, value, onChangeText, placeholder }: any, ref: any) => {
+      return React.createElement('input', {
+        'data-testid': testID, 'data-component': 'TextInput', ref, placeholder,
+        value: value ?? '', onChange: (e: any) => onChangeText?.(e.target.value),
+      });
     }),
     Modal: ({ children, visible, testID }: any) => {
       if (!visible) return null;

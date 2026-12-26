@@ -17,18 +17,26 @@ import {
 } from '@shared/lib/medicationPresets'
 import {
   CARE_ITEM_DEFAULTS,
+  EMPTY_STEP,
   hydrateFromMedication,
   applyPresetToFields,
   validateCareItem,
   buildCareItemPayload,
-  defaultScheduleMode,
+  changeFrequency,
+  changeStartDate,
+  describeCareItemSchedule,
   scheduleModeApplies,
   isPastStartDate,
   type CareItemFields,
+  type StepFields,
 } from '@shared/lib/careItemForm'
+import {
+  TAPER_INTERVAL_HOURS, TAPER_INTERVAL_LABELS, TAPER_MAX_STEPS,
+  REPEAT_HOURS_MIN, REPEAT_HOURS_MAX, isTaper, ordinal,
+} from '@shared/lib/schedule'
 import { isAsNeeded } from '@shared/lib/constants'
-import { formatDate } from '@shared/lib/preferences'
-import { formatDueAt } from '@shared/lib/formatting'
+import { formatDate, formatDateShort } from '@shared/lib/preferences'
+import { formatDueAt, formatTimeFromParts } from '@shared/lib/formatting'
 import type { MedicationDose } from '@shared/lib/types'
 
 const SCHEDULE_MODE_OPTIONS = [
@@ -47,8 +55,15 @@ const SCHEDULE_MODE_OPTIONS = [
 // Extended labels for web where there's room for longer text
 const FREQ_LABELS: Record<string, string> = {
   ...MEDICATION_FREQ_LABELS,
-  twice_daily: 'Twice daily (every 12h)',
+  twice_daily: 'Twice daily (every 12 hours)',
+  monthly: 'Monthly (same day each month)',
+  custom: 'Every few days (you choose)',
+  taper: 'Tapering — the dose or timing changes in steps',
+  as_needed: 'As needed (no schedule)',
 }
+
+const LABEL = 'block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider'
+const CARD_STYLE = { background: 'rgba(192,132,252,0.04)', border: '1px solid rgba(192,132,252,0.12)' }
 
 const TYPE_LABELS: Record<string, string> = {
   ...MEDICATION_TYPE_LABELS,
@@ -84,6 +99,8 @@ export default function MedicationFormPage() {
   const [error, setError] = useState<string | null>(null)
   const [showPresets, setShowPresets] = useState(false)
   const [firstDoseGiven, setFirstDoseGiven] = useState(true)
+  // "More options" opens by itself when the item already uses one of them
+  const [showMore, setShowMore] = useState(false)
   // Per-caller push mute (PRD-actionable-notifications Phase C), edit view only
   const [muted, setMuted] = useState(false)
 
@@ -92,13 +109,30 @@ export default function MedicationFormPage() {
 
   // Destructure for cleaner JSX
   const {
-    name, type, dose, frequency, frequencyDays,
-    reminderTime, startDate, endDate, dosesTotal,
-    notes, dosesRemaining, refillThreshold, scheduleMode,
+    name, type, dose, frequency, frequencyDays, dayOfMonth, steps,
+    reminderTime, startDate, endDate,
+    notes, dosesRemaining, refillThreshold, scheduleMode, important, repeatHours,
   } = fields
   const asNeeded = isAsNeeded(frequency)
+  const taper = isTaper(frequency)
   // Create-mode only: ask whether the first dose was already given for past start dates
-  const showPastStartPrompt = !isEdit && !asNeeded && isPastStartDate(startDate)
+  const showPastStartPrompt = !isEdit && !asNeeded && !taper && isPastStartDate(startDate)
+
+  const setStep = (index: number, patch: Partial<StepFields>) =>
+    setFields(prev => ({ ...prev, steps: prev.steps.map((st, i) => (i === index ? { ...st, ...patch } : st)) }))
+  const addStep = () =>
+    setFields(prev => {
+      // A new step starts from the previous one — in a taper usually one thing changes.
+      const last = prev.steps[prev.steps.length - 1]
+      return { ...prev, steps: [...prev.steps, last ? { ...last, days: '' } : { ...EMPTY_STEP }] }
+    })
+  const removeStep = (index: number) =>
+    setFields(prev => ({ ...prev, steps: prev.steps.filter((_, i) => i !== index) }))
+
+  const summary = describeCareItemSchedule(fields, {
+    time: t => formatTimeFromParts(t, prefs),
+    date: d => formatDateShort(d, prefs),
+  })
 
   useEffect(() => {
     async function load() {
@@ -107,6 +141,11 @@ export default function MedicationFormPage() {
         if (isEdit && medId) {
           const med = await getMedication(medId)
           setFields(hydrateFromMedication(med))
+          setShowMore(Boolean(
+            med.end_date && !isTaper(med.frequency)
+            || med.doses_remaining != null || med.refill_alert_threshold != null
+            || (med.schedule_mode === 'interval' && med.frequency !== 'custom'),
+          ))
           setDoses(med.doses ?? [])
           setMuted(Boolean(med.muted))
           const c = await getCat(med.cat_id)
@@ -276,14 +315,12 @@ export default function MedicationFormPage() {
       </div>
 
       <form onSubmit={handleSave} className="space-y-5">
-        <div
-          className="rounded-2xl p-5 space-y-5"
-          style={{ background: 'rgba(192,132,252,0.04)', border: '1px solid rgba(192,132,252,0.12)' }}
-        >
-          <h2 className="text-xs font-bold uppercase tracking-widest text-ink-mid">Medication</h2>
+        {/* 1. What */}
+        <div className="rounded-2xl p-5 space-y-5" style={CARD_STYLE}>
+          <h2 className="text-xs font-bold uppercase tracking-widest text-ink-mid">What</h2>
 
           <div>
-            <label htmlFor="med-name" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Name</label>
+            <label htmlFor="med-name" className={LABEL}>Name</label>
             <input
               id="med-name" value={name} onChange={e => setField("name", e.target.value)}
               placeholder="e.g. Revolution Plus" maxLength={200}
@@ -292,7 +329,7 @@ export default function MedicationFormPage() {
           </div>
 
           <div>
-            <label htmlFor="med-type" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Type</label>
+            <label htmlFor="med-type" className={LABEL}>Type</label>
             <select id="med-type" value={type} onChange={e => setField("type", e.target.value)} className="input-dark w-full px-3 py-2.5 text-sm">
               {Object.entries(TYPE_LABELS).map(([v, l]) => (
                 <option key={v} value={v}>{l}</option>
@@ -301,16 +338,7 @@ export default function MedicationFormPage() {
           </div>
 
           <div>
-            <label htmlFor="med-dose" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Dose amount</label>
-            <input
-              id="med-dose" value={dose} onChange={e => setField("dose", e.target.value)}
-              placeholder="e.g. 2.5mg or 1 tube" maxLength={100}
-              className="input-dark w-full px-3 py-2.5 text-sm"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="med-notes" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">
+            <label htmlFor="med-notes" className={LABEL}>
               {asNeeded ? 'When to give' : 'Notes'}
             </label>
             <input
@@ -326,66 +354,126 @@ export default function MedicationFormPage() {
           </div>
         </div>
 
-        <div
-          className="rounded-2xl p-5 space-y-5"
-          style={{ background: 'rgba(192,132,252,0.04)', border: '1px solid rgba(192,132,252,0.12)' }}
-        >
+        {/* 2. Schedule — one choice, then only what that choice needs */}
+        <div className="rounded-2xl p-5 space-y-5" style={CARD_STYLE}>
           <h2 className="text-xs font-bold uppercase tracking-widest text-ink-mid">Schedule</h2>
 
           <div>
-            <label htmlFor="med-frequency" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Frequency</label>
+            <label htmlFor="med-frequency" className={LABEL}>How often</label>
             <select
               id="med-frequency" value={frequency}
-              onChange={e => {
-                const f = e.target.value
-                setFields(prev => ({ ...prev, frequency: f, scheduleMode: defaultScheduleMode(f) }))
-              }}
+              onChange={e => setFields(prev => changeFrequency(prev, e.target.value))}
               className="input-dark w-full px-3 py-2.5 text-sm"
             >
               {Object.entries(FREQ_LABELS).map(([v, l]) => (
                 <option key={v} value={v}>{l}</option>
               ))}
             </select>
-            {asNeeded && (
-              <p className="text-xs text-ink-dim mt-1.5">
-                No reminders or overdue alerts for as-needed items.
-              </p>
-            )}
           </div>
 
-          {!asNeeded && frequency === 'custom' && (
+          {frequency === 'monthly' && (
             <div>
-              <label htmlFor="med-freq-days" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Interval (every {frequencyDays || '?'} days)</label>
+              <label htmlFor="med-day-of-month" className={LABEL}>Day of the month</label>
+              <select
+                id="med-day-of-month" value={dayOfMonth} onChange={e => setField("dayOfMonth", e.target.value)}
+                className="input-dark w-full px-3 py-2.5 text-sm"
+              >
+                {Array.from({ length: 31 }, (_, i) => i + 1).map(d => (
+                  <option key={d} value={String(d)}>
+                    {ordinal(d)}{d >= 29 ? ' (or the last day of a shorter month)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {frequency === 'custom' && (
+            <div>
+              <label htmlFor="med-freq-days" className={LABEL}>Days between doses</label>
               <input
-                id="med-freq-days" type="number" min="1" max="3650"
+                id="med-freq-days" type="number" inputMode="numeric" min="1" max="3650"
                 value={frequencyDays} onChange={e => setField("frequencyDays", e.target.value)}
                 className="input-dark w-full px-3 py-2.5 text-sm"
               />
             </div>
           )}
 
-          {scheduleModeApplies(frequency) && (
-            <div role="radiogroup" aria-label="After a dose is given">
-              <span className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">After a dose is given</span>
-              <div className="space-y-2">
-                {SCHEDULE_MODE_OPTIONS.map(opt => {
-                  const active = scheduleMode === opt.value
-                  return (
-                    <button
-                      key={opt.value} type="button" role="radio" aria-checked={active}
-                      onClick={() => setField("scheduleMode", opt.value)}
-                      className="w-full text-left px-3 py-2.5 rounded-xl transition-all"
-                      style={{
-                        background: active ? 'rgba(192,132,252,0.12)' : 'rgba(255,255,255,0.03)',
-                        border: active ? '1.5px solid rgba(192,132,252,0.5)' : '1px solid var(--color-rim)',
-                      }}
-                    >
-                      <span className={`block text-sm font-semibold ${active ? 'text-lavender' : 'text-ink'}`}>{opt.title}</span>
-                      <span className="block text-xs text-ink-dim mt-0.5">{opt.helper}</span>
-                    </button>
-                  )
-                })}
-              </div>
+          {taper ? (
+            <div>
+              <span className={LABEL}>Steps</span>
+              <p className="text-xs text-ink-dim -mt-1 mb-3">
+                Enter the course as prescribed, one step per change. Each step follows the one before it.
+              </p>
+              <ol className="space-y-3">
+                {steps.map((st, i) => (
+                  <li
+                    key={i} className="rounded-xl p-3"
+                    style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-rim)' }}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold text-lavender">Step {i + 1}{i > 0 ? ' — then' : ''}</span>
+                      {steps.length > 1 && (
+                        <button
+                          type="button" onClick={() => removeStep(i)} aria-label={`Remove step ${i + 1}`}
+                          className="text-xs text-ink-dim hover:text-rose px-2 min-h-[32px]"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="col-span-2">
+                        <label htmlFor={`step-dose-${i}`} className="block text-xs text-ink-dim mb-1">Amount</label>
+                        <input
+                          id={`step-dose-${i}`} value={st.dose} onChange={e => setStep(i, { dose: e.target.value })}
+                          placeholder="e.g. 0.5 ml" maxLength={100}
+                          className="input-dark w-full px-3 py-2.5 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`step-every-${i}`} className="block text-xs text-ink-dim mb-1">Timing</label>
+                        <select
+                          id={`step-every-${i}`} value={st.everyHours} onChange={e => setStep(i, { everyHours: e.target.value })}
+                          className="input-dark w-full px-3 py-2.5 text-sm"
+                        >
+                          {TAPER_INTERVAL_HOURS.map(h => (
+                            <option key={h} value={String(h)}>{TAPER_INTERVAL_LABELS[h]}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor={`step-days-${i}`} className="block text-xs text-ink-dim mb-1">For how many days</label>
+                        <input
+                          id={`step-days-${i}`} type="number" inputMode="numeric" min="1" max="365"
+                          value={st.days} onChange={e => setStep(i, { days: e.target.value })}
+                          placeholder="e.g. 4"
+                          className="input-dark w-full px-3 py-2.5 text-sm"
+                        />
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              {steps.length < TAPER_MAX_STEPS && (
+                <button
+                  type="button" onClick={addStep}
+                  className="mt-3 w-full py-2.5 rounded-xl text-sm font-semibold text-lavender min-h-[44px]"
+                  style={{ border: '1.5px dashed rgba(192,132,252,0.4)' }}
+                >
+                  + Add a step
+                </button>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="med-dose" className={LABEL}>
+                Dose amount <span className="font-normal normal-case text-ink-dim">(optional)</span>
+              </label>
+              <input
+                id="med-dose" value={dose} onChange={e => setField("dose", e.target.value)}
+                placeholder="e.g. 2.5mg or 1 tube" maxLength={100}
+                className="input-dark w-full px-3 py-2.5 text-sm"
+              />
             </div>
           )}
 
@@ -393,26 +481,22 @@ export default function MedicationFormPage() {
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="med-start-date" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Start date</label>
+                  <label htmlFor="med-start-date" className={LABEL}>{taper ? 'First dose on' : 'Start date'}</label>
                   <input
-                    id="med-start-date" type="date" value={startDate} onChange={e => setField("startDate", e.target.value)}
+                    id="med-start-date" type="date" value={startDate}
+                    onChange={e => setFields(prev => changeStartDate(prev, e.target.value))}
                     className="input-dark w-full px-3 py-2.5 text-sm" required
                   />
                 </div>
                 <div>
-                  <label htmlFor="med-reminder-time" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Reminder time</label>
+                  <label htmlFor="med-reminder-time" className={LABEL}>{taper ? 'At' : 'Reminder time'}</label>
                   <select
                     id="med-reminder-time" value={reminderTime} onChange={e => setField("reminderTime", e.target.value)}
                     className="input-dark w-full px-3 py-2.5 text-sm"
                   >
                     {Array.from({ length: 24 }, (_, i) => {
                       const v = `${String(i).padStart(2, '0')}:00`
-                      if (prefs.timeFormat === '24h') {
-                        return <option key={v} value={v}>{String(i).padStart(2, '0')}:00</option>
-                      }
-                      const h = i === 0 ? 12 : i > 12 ? i - 12 : i
-                      const ap = i < 12 ? 'AM' : 'PM'
-                      return <option key={v} value={v}>{h}:00 {ap}</option>
+                      return <option key={v} value={v}>{formatTimeFromParts(v, prefs)}</option>
                     })}
                   </select>
                 </div>
@@ -446,57 +530,170 @@ export default function MedicationFormPage() {
                   </div>
                 </div>
               )}
-
-              <div>
-                <label htmlFor="med-end-date" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">
-                  Stop date <span className="font-normal normal-case text-ink-dim">(leave blank for ongoing)</span>
-                </label>
-                <input
-                  id="med-end-date" type="date" value={endDate} onChange={e => setField("endDate", e.target.value)}
-                  className="input-dark w-full px-3 py-2.5 text-sm"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="med-doses-total" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">
-                  Course length <span className="font-normal normal-case text-ink-dim">(total doses, blank = ongoing)</span>
-                </label>
-                <input
-                  id="med-doses-total" type="number" min="1" value={dosesTotal} onChange={e => setField("dosesTotal", e.target.value)}
-                  placeholder="e.g. 14 for a 14-day course"
-                  className="input-dark w-full px-3 py-2.5 text-sm"
-                />
-              </div>
             </>
+          )}
+
+          {summary && (
+            <p
+              className="text-sm text-ink rounded-xl px-3 py-2.5" role="status" data-testid="schedule-summary"
+              style={{ background: 'rgba(192,132,252,0.08)', border: '1px solid rgba(192,132,252,0.18)' }}
+            >
+              {summary}
+            </p>
           )}
         </div>
 
+        {/* 3. Reminders */}
         {!asNeeded && (
-          <div
-            className="rounded-2xl p-5 space-y-5"
-            style={{ background: 'rgba(192,132,252,0.04)', border: '1px solid rgba(192,132,252,0.12)' }}
-          >
-            <h2 className="text-xs font-bold uppercase tracking-widest text-ink-mid">Stock tracking <span className="font-normal normal-case text-ink-dim">(optional)</span></h2>
+          <div className="rounded-2xl p-5 space-y-4" style={CARD_STYLE}>
+            <h2 className="text-xs font-bold uppercase tracking-widest text-ink-mid">Reminders</h2>
 
-            <div>
-              <label htmlFor="med-doses-remaining" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">Doses currently in stock</label>
-              <input
-                id="med-doses-remaining" type="number" min="0" value={dosesRemaining} onChange={e => setField("dosesRemaining", e.target.value)}
-                placeholder="e.g. 3"
-                className="input-dark w-full px-3 py-2.5 text-sm"
-              />
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-ink">Important — keep reminding me</p>
+                <p className="text-xs text-ink-dim mt-0.5">
+                  If a dose isn't marked given or skipped, the reminder repeats until it is. Leave off for things like weigh-ins.
+                </p>
+              </div>
+              <button
+                type="button" role="switch" aria-checked={important} aria-label="Important — keep reminding me"
+                onClick={() => setField("important", !important)}
+                className="relative w-12 h-7 rounded-full transition-all shrink-0"
+                style={{ background: important ? 'var(--color-brand)' : 'rgba(255,255,255,0.12)' }}
+              >
+                <span
+                  className="absolute top-1 w-5 h-5 rounded-full transition-all"
+                  style={{ left: important ? 'calc(100% - 24px)' : '4px', background: '#fff' }}
+                />
+              </button>
             </div>
 
-            <div>
-              <label htmlFor="med-refill-threshold" className="block text-xs font-semibold text-ink-mid mb-2 uppercase tracking-wider">
-                Refill alert threshold <span className="font-normal normal-case text-ink-dim">(alert when stock falls to this)</span>
-              </label>
-              <input
-                id="med-refill-threshold" type="number" min="1" value={refillThreshold} onChange={e => setField("refillThreshold", e.target.value)}
-                placeholder="e.g. 2"
-                className="input-dark w-full px-3 py-2.5 text-sm"
-              />
-            </div>
+            {important && (
+              <div>
+                <label htmlFor="med-repeat-hours" className={LABEL}>Remind again every</label>
+                <select
+                  id="med-repeat-hours" value={repeatHours} onChange={e => setField("repeatHours", e.target.value)}
+                  className="input-dark w-full px-3 py-2.5 text-sm"
+                >
+                  {Array.from({ length: REPEAT_HOURS_MAX - REPEAT_HOURS_MIN + 1 }, (_, i) => i + REPEAT_HOURS_MIN).map(h => (
+                    <option key={h} value={String(h)}>{h === 1 ? '1 hour' : `${h} hours`}</option>
+                  ))}
+                </select>
+                <p className="text-xs text-ink-dim mt-1.5">
+                  Snoozing pauses the repeats; quiet hours hold them until morning.
+                </p>
+              </div>
+            )}
+
+            {isEdit && (
+              <div className="flex items-center justify-between gap-4 pt-4" style={{ borderTop: '1px solid var(--color-rim)' }}>
+                <div>
+                  <p className="text-sm font-medium text-ink">Mute reminders for me</p>
+                  <p className="text-xs text-ink-dim mt-0.5">
+                    Silences this item's reminders for you only — the schedule and other members are unaffected.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={muted}
+                  aria-label="Mute reminders for me"
+                  onClick={toggleMute}
+                  className="relative w-12 h-7 rounded-full transition-all shrink-0"
+                  style={{ background: muted ? 'var(--color-brand)' : 'rgba(255,255,255,0.12)' }}
+                >
+                  <span
+                    className="absolute top-1 w-5 h-5 rounded-full transition-all"
+                    style={{ left: muted ? 'calc(100% - 24px)' : '4px', background: '#fff' }}
+                  />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. More options — collapsed unless the item already uses one */}
+        {!asNeeded && (
+          <div className="rounded-2xl" style={CARD_STYLE}>
+            <button
+              type="button" onClick={() => setShowMore(v => !v)} aria-expanded={showMore}
+              className="w-full flex items-center justify-between px-5 py-4 text-left min-h-[44px]"
+            >
+              <span>
+                <span className="block text-xs font-bold uppercase tracking-widest text-ink-mid">More options</span>
+                {!showMore && (
+                  <span className="block text-xs text-ink-dim mt-1">
+                    {taper ? 'Stock tracking' : 'Stop date, stock tracking, what happens after a dose'}
+                  </span>
+                )}
+              </span>
+              <span className="text-ink-dim text-sm" aria-hidden="true">{showMore ? '▲' : '▼'}</span>
+            </button>
+
+            {showMore && (
+              <div className="px-5 pb-5 space-y-5">
+                {scheduleModeApplies(frequency) && (
+                  <div role="radiogroup" aria-label="After a dose is given">
+                    <span className={LABEL}>After a dose is given</span>
+                    <div className="space-y-2">
+                      {SCHEDULE_MODE_OPTIONS.map(opt => {
+                        const active = scheduleMode === opt.value
+                        return (
+                          <button
+                            key={opt.value} type="button" role="radio" aria-checked={active}
+                            onClick={() => setField("scheduleMode", opt.value)}
+                            className="w-full text-left px-3 py-2.5 rounded-xl transition-all"
+                            style={{
+                              background: active ? 'rgba(192,132,252,0.12)' : 'rgba(255,255,255,0.03)',
+                              border: active ? '1.5px solid rgba(192,132,252,0.5)' : '1px solid var(--color-rim)',
+                            }}
+                          >
+                            <span className={`block text-sm font-semibold ${active ? 'text-lavender' : 'text-ink'}`}>{opt.title}</span>
+                            <span className="block text-xs text-ink-dim mt-0.5">{opt.helper}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {!taper && (
+                  <div>
+                    <label htmlFor="med-end-date" className={LABEL}>
+                      Stop date <span className="font-normal normal-case text-ink-dim">(leave blank for ongoing)</span>
+                    </label>
+                    <input
+                      id="med-end-date" type="date" value={endDate} onChange={e => setField("endDate", e.target.value)}
+                      className="input-dark w-full px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="med-doses-remaining" className={LABEL}>Doses in stock</label>
+                    <input
+                      id="med-doses-remaining" type="number" inputMode="numeric" min="0" value={dosesRemaining}
+                      onChange={e => setField("dosesRemaining", e.target.value)}
+                      placeholder="e.g. 3"
+                      className="input-dark w-full px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="med-refill-threshold" className={LABEL}>Refill alert at</label>
+                    <input
+                      id="med-refill-threshold" type="number" inputMode="numeric" min="1" value={refillThreshold}
+                      onChange={e => setField("refillThreshold", e.target.value)}
+                      placeholder="e.g. 2"
+                      className="input-dark w-full px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-ink-dim -mt-2">
+                  Each dose marked given takes one from stock; you're alerted when it falls to the refill number.
+                </p>
+              </div>
+            )}
           </div>
         )}
 
@@ -515,41 +712,13 @@ export default function MedicationFormPage() {
                   : { label: 'Missed', color: 'var(--color-ink-dim)' }
                 return (
                   <div key={d.id} className="flex items-center justify-between gap-3 py-1">
-                    <span className="text-xs text-ink-mid">{formatDueAt(d.due_at, prefs)}</span>
+                    <span className="text-xs text-ink-mid">
+                      {formatDueAt(d.due_at, prefs)}{d.dose_amount ? ` · ${d.dose_amount}` : ''}
+                    </span>
                     <span className="text-xs font-semibold" style={{ color: status.color }}>{status.label}</span>
                   </div>
                 )
               })}
-            </div>
-          </div>
-        )}
-
-        {isEdit && (
-          <div
-            className="rounded-2xl p-5"
-            style={{ background: 'rgba(192,132,252,0.04)', border: '1px solid rgba(192,132,252,0.12)' }}
-          >
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium text-ink">Mute reminders for me</p>
-                <p className="text-xs text-ink-dim mt-0.5">
-                  Silences this item's reminders for you only — the schedule and other members are unaffected.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={muted}
-                aria-label="Mute reminders for me"
-                onClick={toggleMute}
-                className="relative w-12 h-7 rounded-full transition-all shrink-0"
-                style={{ background: muted ? 'var(--color-brand)' : 'rgba(255,255,255,0.12)' }}
-              >
-                <span
-                  className="absolute top-1 w-5 h-5 rounded-full transition-all"
-                  style={{ left: muted ? 'calc(100% - 24px)' : '4px', background: '#fff' }}
-                />
-              </button>
             </div>
           </div>
         )}

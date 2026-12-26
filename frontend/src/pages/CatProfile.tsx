@@ -20,7 +20,7 @@ import { getScaleValueLabel } from '@shared/lib/measurementPresets'
 import { catAge } from '@shared/lib/dates'
 import { usePreferences } from '../contexts/PreferencesContext'
 import { formatTime as fmtTime, formatWeight as fmtWeight } from '@shared/lib/preferences'
-import { groupTimelineByDay, formatFreqShort, formatNextDue, formatDueAt, formatSexNeuter } from '@shared/lib/formatting'
+import { groupTimelineByDay, formatFreqShort, formatNextDue, formatDueAt, formatSexNeuter, currentDoseAmount } from '@shared/lib/formatting'
 import { MEASUREMENT_TYPE_LABELS as MEAS_TYPE_LABELS, BEHAVIOR_CHART_TYPES as BEHAVIORAL_TYPES, isAsNeeded, VALID_JOURNAL_TAGS, JOURNAL_TAG_LABELS } from '@shared/lib/constants'
 
 type ChartTab = 'weight' | 'bcs' | 'food' | 'water' | 'behavior' | 'all'
@@ -71,8 +71,8 @@ function CareScheduleSection({ catId, meds, onRefresh }: { catId: string; meds: 
          med.last_given_at ? `last given ${formatDueAt(med.last_given_at, prefs)}` : null]
           .filter(Boolean).join(' · ')
       : isOverdue && med.next_due_at
-        ? `${formatFreqShort(med.frequency, med.frequency_days)} · overdue — was due ${formatDueAt(med.next_due_at, prefs)}`
-        : `${formatFreqShort(med.frequency, med.frequency_days)} · ${formatNextDue(med.next_due_at, prefs)}`
+        ? `${formatFreqShort(med.frequency, med.frequency_days, med.day_of_month)} · overdue — was due ${formatDueAt(med.next_due_at, prefs)}`
+        : `${formatFreqShort(med.frequency, med.frequency_days, med.day_of_month)} · ${formatNextDue(med.next_due_at, prefs)}`
     return (
       <Link
         key={med.id}
@@ -84,7 +84,7 @@ function CareScheduleSection({ catId, meds, onRefresh }: { catId: string; meds: 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-ink truncate">{med.name}</span>
-            {med.dose && <span className="text-xs text-ink-dim shrink-0">{med.dose}</span>}
+            {currentDoseAmount(med) && <span className="text-xs text-ink-dim shrink-0">{currentDoseAmount(med)}</span>}
             {!asNeededRow && (med.overdue_count ?? 0) > 0 && (
               <span className="text-xs font-bold px-1.5 py-0.5 rounded-full shrink-0"
                 style={{ background: 'rgba(248,113,113,0.15)', color: 'var(--color-health-rose)' }}>

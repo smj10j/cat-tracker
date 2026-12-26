@@ -10,8 +10,7 @@ import importRoute from './routes/import'
 import journalRoute from './routes/journal'
 import notificationPrefsRoute from './routes/notificationPrefs'
 import medicationsRoute, {
-  generateDoses, insertDoses, windowEnd90,
-  generationWindowStart, effectiveAnchorStart, frequencyToDays,
+  syncFutureDoses, frequencyToDays, SCHEDULE_COLUMNS, type ScheduleMed,
   userLocalToday, userLocalHM, addDays,
 } from './routes/medications'
 import auraRoute from './routes/aura'
@@ -166,29 +165,17 @@ export default {
       // Extend 90-day rolling dose window for all scheduled active medications
       // (PRN / 'as_needed' items have no schedule and are skipped)
       const activeMeds = await env.DB.prepare(
-        `SELECT m.id, m.start_date, m.reminder_time, m.frequency, m.frequency_days, m.end_date,
-                m.schedule_mode, u.timezone
+        `SELECT ${SCHEDULE_COLUMNS}, u.timezone
          FROM medications m
          JOIN users u ON u.id = m.user_id
          WHERE m.is_active = 1 AND m.frequency != 'as_needed'`
-      ).all<{
-        id: string; start_date: string; reminder_time: string
-        frequency: string; frequency_days: number | null; end_date: string | null
-        schedule_mode: string | null; timezone: string | null
-      }>()
+      ).all<ScheduleMed & { timezone: string | null }>()
 
-      const window = windowEnd90()
       for (const med of activeMeds.results) {
-        // 'interval' medications anchor to the last given dose — regenerating
-        // from start_date would resurrect grid doses the re-anchor path removed.
-        const anchor = await effectiveAnchorStart(env.DB, med, med.timezone)
-        const doses = generateDoses(
-          med.id, anchor, med.reminder_time,
-          med.frequency, med.frequency_days, med.end_date, window,
-          med.timezone,
-          generationWindowStart(med.frequency, med.frequency_days, med.timezone),
-        )
-        await insertDoses(env.DB, doses)
+        // Reconcile, don't just insert: when a schedule moves (a timezone change,
+        // interval re-anchoring) the doses generated for the old schedule must go,
+        // or the item is due twice (PRD-care-schedules § Root cause of #3).
+        await syncFutureDoses(env.DB, med, med.timezone)
 
         // Overdue hygiene: unresolved doses older than max(2 intervals, 7 days)
         // become 'missed' — kept in history, dropped from the overdue inbox.
@@ -217,7 +204,8 @@ export default {
       // no dose is picked up twice.
       const dueDoses = await env.DB.prepare(`
         SELECT d.id AS dose_id, d.due_at,
-               m.name AS med_name, m.user_id,
+               CASE WHEN d.dose_amount IS NOT NULL THEN m.name || ' (' || d.dose_amount || ')' ELSE m.name END AS med_name,
+               m.user_id,
                c.name AS cat_name, c.id AS cat_id
         FROM medication_doses d
         JOIN medications m ON m.id = d.medication_id
@@ -318,6 +306,104 @@ export default {
         }
       }
 
+      // --- Persistent reminders for important items (PRD-care-schedules C) ---
+      // An unresolved dose of an item marked important is pushed again every
+      // `repeat_hours` after its last push, until it is given, skipped, expired
+      // to missed, or superseded by a later due dose of the same item. A snooze
+      // pauses the repeats (it clears notification_sent_at; the block above
+      // re-pings when it ends and the repeats resume from there). Quiet hours
+      // defer; muted items are excluded. The 10-minute allowance keeps "every N
+      // hours" on the hourly cron's beat instead of slipping to N+1.
+      const repeatDoses = await env.DB.prepare(`
+        SELECT d.id AS dose_id,
+               CASE WHEN d.dose_amount IS NOT NULL THEN m.name || ' (' || d.dose_amount || ')' ELSE m.name END AS med_name,
+               m.user_id, c.name AS cat_name, c.id AS cat_id,
+               u.timezone, np.quiet_hours_start, np.quiet_hours_end
+        FROM medication_doses d
+        JOIN medications m ON m.id = d.medication_id
+        JOIN cats c ON c.id = m.cat_id
+        JOIN users u ON u.id = m.user_id
+        LEFT JOIN notification_prefs np ON np.user_id = m.user_id
+        WHERE m.important = 1 AND m.is_active = 1
+          AND d.administered_at IS NULL AND d.skipped = 0 AND d.missed = 0
+          AND d.notification_sent_at IS NOT NULL
+          AND (d.snoozed_until IS NULL OR d.snoozed_until <= ?)
+          AND d.due_at < ?
+          AND MAX(d.notification_sent_at, COALESCE(d.last_reminder_at, ''))
+              <= datetime(?, '-' || m.repeat_hours || ' hours', '+10 minutes')
+          AND NOT EXISTS (
+            SELECT 1 FROM medication_doses later
+            WHERE later.medication_id = d.medication_id AND later.due_at > d.due_at AND later.due_at <= ?
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM care_item_mutes cm
+            WHERE cm.user_id = m.user_id AND cm.medication_id = m.id
+          )
+        ORDER BY d.due_at ASC
+      `).bind(nowStr, nowStr, nowStr, nowStr).all<{
+        dose_id: string; med_name: string; user_id: string; cat_name: string; cat_id: string
+        timezone: string | null; quiet_hours_start: string | null; quiet_hours_end: string | null
+      }>()
+
+      const deliverableRepeats = repeatDoses.results.filter(d =>
+        !inQuietHours(userLocalHM(d.timezone), d.quiet_hours_start, d.quiet_hours_end),
+      )
+      if (deliverableRepeats.length > 0) {
+        const rpUserIds = new Set(deliverableRepeats.map(d => d.user_id))
+        const rpTokenRows = await env.DB.prepare(
+          `SELECT token, user_id FROM device_tokens WHERE platform = 'ios'`
+        ).all<{ token: string; user_id: string }>()
+        const rpTokensByUser = new Map<string, string[]>()
+        for (const row of rpTokenRows.results) {
+          if (!rpUserIds.has(row.user_id)) continue
+          rpTokensByUser.set(row.user_id, [...(rpTokensByUser.get(row.user_id) ?? []), row.token])
+        }
+
+        // One push per (user, cat), like the due-hour push
+        const rpGroups = new Map<string, { cat_name: string; cat_id: string; user_id: string; med_names: string[]; dose_ids: string[] }>()
+        for (const dose of deliverableRepeats) {
+          const key = `${dose.user_id}:${dose.cat_id}`
+          const group = rpGroups.get(key) ?? { cat_name: dose.cat_name, cat_id: dose.cat_id, user_id: dose.user_id, med_names: [], dose_ids: [] }
+          group.med_names.push(dose.med_name)
+          group.dose_ids.push(dose.dose_id)
+          rpGroups.set(key, group)
+        }
+
+        const rpMessages: ExpoPushMessage[] = []
+        const rpDoseIds: string[] = []
+        for (const group of rpGroups.values()) {
+          // Marked even without a device, so the cadence holds once one registers.
+          rpDoseIds.push(...group.dose_ids)
+          const tokens = rpTokensByUser.get(group.user_id)
+          if (!tokens || tokens.length === 0) continue
+          const medList = group.med_names.length === 1
+            ? group.med_names[0]!
+            : group.med_names.slice(0, -1).join(', ') + ' and ' + group.med_names[group.med_names.length - 1]!
+          for (const token of tokens) {
+            rpMessages.push({
+              to: token,
+              title: `Still due: ${group.cat_name}`,
+              body: `${medList} ${group.med_names.length === 1 ? "hasn't" : "haven't"} been marked given`,
+              sound: 'default',
+              categoryId: group.dose_ids.length > 1 ? 'care_dose_group' : 'care_dose',
+              data: { catId: group.cat_id, url: `/cats/${group.cat_id}`, doseIds: group.dose_ids },
+            })
+          }
+        }
+        if (rpMessages.length > 0) {
+          const tickets = await sendExpoPushNotifications(rpMessages)
+          for (const token of getStaleTokens(rpMessages, tickets)) {
+            await env.DB.prepare('DELETE FROM device_tokens WHERE token = ?').bind(token).run()
+          }
+        }
+        for (let i = 0; i < rpDoseIds.length; i += 50) {
+          const chunk = rpDoseIds.slice(i, i + 50)
+          await env.DB.prepare(
+            `UPDATE medication_doses SET last_reminder_at = ? WHERE id IN (${chunk.map(() => '?').join(',')})`
+          ).bind(nowStr, ...chunk).run()
+        }
+      }
+
       // --- Single 24h follow-up push for still-unresolved doses (WP4b) ---
       // Fires once per dose (followup_sent_at marker); 48h lookback cap so a
       // deploy never mass-notifies historic backlog. Excludes muted items and
@@ -339,6 +425,7 @@ export default {
           AND d.notification_sent_at IS NOT NULL
           AND d.followup_sent_at IS NULL
           AND m.is_active = 1
+          AND m.important = 0
           AND NOT EXISTS (
             SELECT 1 FROM care_item_mutes cm
             WHERE cm.user_id = m.user_id AND cm.medication_id = m.id

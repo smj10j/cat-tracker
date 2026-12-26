@@ -16,11 +16,11 @@ export interface MedicationPreset {
 
 export const MEDICATION_PRESETS: MedicationPreset[] = [
   // Prevention
-  { name: 'Revolution', type: 'flea', frequency: 'custom', frequency_days: 30, notes: 'Topical — part fur between shoulder blades', category: 'Prevention' },
-  { name: 'Revolution Plus', type: 'flea', frequency: 'custom', frequency_days: 30, notes: 'Topical — part fur between shoulder blades', category: 'Prevention' },
+  { name: 'Revolution', type: 'flea', frequency: 'monthly', notes: 'Topical — part fur between shoulder blades', category: 'Prevention' },
+  { name: 'Revolution Plus', type: 'flea', frequency: 'monthly', notes: 'Topical — part fur between shoulder blades', category: 'Prevention' },
   { name: 'Bravecto', type: 'flea', frequency: 'custom', frequency_days: 84, notes: 'Topical — lasts 12 weeks', category: 'Prevention' },
-  { name: 'Advantage Multi', type: 'flea', frequency: 'custom', frequency_days: 30, notes: 'Topical', category: 'Prevention' },
-  { name: 'Frontline Plus', type: 'flea', frequency: 'custom', frequency_days: 30, notes: 'Topical', category: 'Prevention' },
+  { name: 'Advantage Multi', type: 'flea', frequency: 'monthly', notes: 'Topical', category: 'Prevention' },
+  { name: 'Frontline Plus', type: 'flea', frequency: 'monthly', notes: 'Topical', category: 'Prevention' },
   { name: 'Heartgard Plus', type: 'heartworm', frequency: 'monthly', notes: 'Oral chew — give with food', category: 'Prevention' },
   { name: 'Interceptor Plus', type: 'heartworm', frequency: 'monthly', notes: 'Oral', category: 'Prevention' },
   // Medication
@@ -48,12 +48,13 @@ export const MEDICATION_PRESET_CATEGORIES = ['Prevention', 'Medication', 'Supple
 
 /** Display labels for medication frequencies (used in form selectors) */
 export const MEDICATION_FREQ_LABELS: Record<string, string> = {
-  as_needed: 'As needed (no schedule)',
   daily: 'Daily',
   twice_daily: 'Twice daily',
   weekly: 'Weekly',
   monthly: 'Monthly',
-  custom: 'Custom interval',
+  custom: 'Every N days',
+  taper: 'Tapering / steps',
+  as_needed: 'As needed',
 }
 
 /** Display labels for medication/care types (used in form selectors) */
@@ -76,6 +77,7 @@ export const MEDICATION_TYPE_LABELS: Record<string, string> = {
  * e.g. "Daily", "Twice daily", "Yearly", "Every 3 years", "Every 12 weeks"
  */
 export function formatFrequencyLabel(frequency: string, frequencyDays?: number): string {
+  if (frequency === 'taper') return 'Tapering'
   if (frequency === 'custom' && frequencyDays) {
     if (frequencyDays === 365) return 'Yearly'
     if (frequencyDays === 1095) return 'Every 3 years'

@@ -9,6 +9,7 @@ import type { UserPreferences } from './preferences'
 import type { Measurement, DayGroup, JournalEntry, TimelineItem, TimelineDayGroup } from './types'
 import { formatDateShort, formatDateWithWeekday } from './preferences'
 import { utcToLocal } from './dates'
+import { ordinal } from './schedule'
 
 /**
  * Format a time-part string ("HH:MM") for display, respecting 12h/24h preference.
@@ -165,10 +166,11 @@ export function formatNextDue(nextDueAt: string | null | undefined, prefs: UserP
 /**
  * Format a medication frequency for short display.
  */
-export function formatFreqShort(frequency: string, frequencyDays?: number | null): string {
+export function formatFreqShort(frequency: string, frequencyDays?: number | null, dayOfMonth?: number | null): string {
   const labels: Record<string, string> = {
-    daily: 'daily', twice_daily: 'twice daily', weekly: 'weekly', monthly: 'monthly',
+    daily: 'daily', twice_daily: 'twice daily', weekly: 'weekly', monthly: 'monthly', taper: 'tapering',
   }
+  if (frequency === 'monthly') return dayOfMonth ? `monthly on the ${ordinal(dayOfMonth)}` : 'every 30 days'
   if (frequency === 'custom' && frequencyDays) {
     if (frequencyDays === 365) return 'yearly'
     if (frequencyDays === 1095) return 'every 3 years'
@@ -245,4 +247,12 @@ export function sliceToDefaultChartWindow<T extends { measured_at: string }>(
   // Never hand back an empty chart: if every measurement predates the window, the whole
   // (short, historical) record is more useful than nothing.
   return windowed.length > 0 ? windowed : measurements
+}
+
+/**
+ * The amount to show for a care item right now: its next pending dose's own
+ * amount (a taper step), else the item's dose.
+ */
+export function currentDoseAmount(med: { dose: string | null; next_dose?: string | null }): string | null {
+  return med.next_dose ?? med.dose
 }

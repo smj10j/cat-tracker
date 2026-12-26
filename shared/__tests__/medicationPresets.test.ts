@@ -44,12 +44,13 @@ describe('MEDICATION_PRESETS', () => {
 
 describe('MEDICATION_FREQ_LABELS', () => {
   it('has labels for all standard frequencies', () => {
-    expect(MEDICATION_FREQ_LABELS.as_needed).toBe('As needed (no schedule)')
+    expect(MEDICATION_FREQ_LABELS.as_needed).toBe('As needed')
+    expect(MEDICATION_FREQ_LABELS.taper).toBe('Tapering / steps')
     expect(MEDICATION_FREQ_LABELS.daily).toBe('Daily')
     expect(MEDICATION_FREQ_LABELS.twice_daily).toBe('Twice daily')
     expect(MEDICATION_FREQ_LABELS.weekly).toBe('Weekly')
     expect(MEDICATION_FREQ_LABELS.monthly).toBe('Monthly')
-    expect(MEDICATION_FREQ_LABELS.custom).toBe('Custom interval')
+    expect(MEDICATION_FREQ_LABELS.custom).toBe('Every N days')
   })
 })
 

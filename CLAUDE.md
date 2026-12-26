@@ -91,6 +91,10 @@ Xcode 26.6 **cannot archive this project**: its iphonesimulator SDK is build `23
 
 If a macOS/Xcode update re-selects a newer Xcode, the build will fail at the archive step. Either re-select 26.4, or check whether Apple has since published a runtime matching the newer SDK.
 
+#### Expo sign-in requirement (learned 2026-12-26)
+
+Even a `--local` build needs an Expo session: `eas build --local` stops with "An Expo user account is required to proceed" when the machine is signed out. Check with `cd app && npx eas whoami` before building; if it says "Not logged in", the user must run `npx eas login` (interactive). The failure comes after the tests and the web/worker deploys, so those have already happened and are safe to repeat.
+
 #### `scripts/build-ios.sh`
 Runs all 4 test suites (shared + worker + frontend + app), verifies the Expo web export, deploys the web frontend to Cloudflare Pages, conditionally deploys the Worker, then builds a production iOS IPA. Writes build metadata to `/tmp/whisker-build-info.env` for the submit script. Tests and web/worker deploys happen **before** the IPA build so failures are caught without wasting build time.
 

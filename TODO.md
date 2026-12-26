@@ -19,7 +19,7 @@ Triggered by: owner bug/feature list — day-of-month, iPad contrast, duplicate 
 - [x] Tests: shared 423, worker 251, frontend 119, app 178; frontend + app tsc clean; drift clean
 - [x] Prod: 6 ALTER TABLEs applied and verified; `aura_entries` created; worker f6960552 + Pages 6a7761fa deployed
 - [x] Prod: removed Lyla's stray 10 AM weight dose for 2026-12-26; remaining future off-grid doses are removed by the cron reconcile
-- [-] iOS v1.0.7 build → TestFlight
+- [-] iOS v1.0.7 build → TestFlight — version bumped (cdcfa25); build stopped at the IPA step: this machine is signed out of Expo (`npx eas login` needed), then `./scripts/build-ios.sh` and `./scripts/submit-testflight.sh`
 
 ---
 

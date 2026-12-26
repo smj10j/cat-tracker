@@ -13,7 +13,7 @@ Triggered by: owner — Aura should show each cat's own profile photo, in the ci
 
 - [x] PRD-aura-api decision, API.md § Aura
 - [x] Worker: `photo` in the day, `GET /aura/v1/photo/:cat`; tests
-- [ ] Deploy the worker (before or after Aura's half: neither needs the other to keep working)
+- [x] PR #4 reviewed, merged and deployed (worker 6d16c5d2, 2026-12-26); without a token the new path answers 401. Not tried with Aura's token
 
 ---
 

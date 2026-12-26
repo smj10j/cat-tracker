@@ -8,7 +8,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { api } from '../../lib/api';
 import type { Cat } from '../../lib/api';
 import { PRESETS } from '@shared/lib/measurementPresets';
-import { useThemeColors } from '../../hooks/useThemeColors';
+import { useThemeColors, useThemeMode } from '../../hooks/useThemeColors';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { ResponsiveContainer } from '../../components/ResponsiveContainer';
 import { usePreferences } from '../../contexts/PreferencesContext';
@@ -21,6 +21,7 @@ type Selections = Partial<Record<string, number>>;
 
 export default function LogScreen() {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   const { rv } = useResponsiveLayout();
   const { prefs } = usePreferences();
 
@@ -230,7 +231,8 @@ export default function LogScreen() {
                   value={parseDate(date)}
                   mode="date"
                   display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                  themeVariant="dark"
+                  themeVariant={themeMode}
+                  textColor={colors.ink}
                   maximumDate={new Date()}
                   onChange={(_event, selected) => {
                     if (Platform.OS === 'android') setShowDatePicker(false);
@@ -290,6 +292,8 @@ export default function LogScreen() {
                   onChangeText={setWeightValue}
                   placeholder="e.g. 9.4"
                   placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
                   keyboardType="decimal-pad"
                   returnKeyType="done"
                   style={{
@@ -419,6 +423,8 @@ export default function LogScreen() {
                 onChangeText={setNoteText}
                 placeholder="Anything you noticed today?"
                 placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
                 multiline
                 maxLength={LIMITS.JOURNAL_TEXT}
                 textAlignVertical="top"

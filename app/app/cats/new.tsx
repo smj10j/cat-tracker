@@ -9,13 +9,14 @@ import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { api } from '../../lib/api';
 import CatAvatar from '../../components/CatAvatar';
-import { useThemeColors } from '../../hooks/useThemeColors';
+import { useThemeColors, useThemeMode } from '../../hooks/useThemeColors';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { ResponsiveContainer } from '../../components/ResponsiveContainer';
 import { parseDate, formatDateStr } from '../../lib/dateHelpers';
 
 export default function NewCatScreen() {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   const { rv } = useResponsiveLayout();
   const router = useRouter();
 
@@ -149,7 +150,8 @@ export default function NewCatScreen() {
                   value={form.birthdate ? parseDate(form.birthdate) : new Date()}
                   mode="date"
                   display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                  themeVariant="dark"
+                  themeVariant={themeMode}
+                  textColor={colors.ink}
                   maximumDate={new Date()}
                   onChange={(_event, selected) => {
                     if (Platform.OS === 'android') setShowBirthdatePicker(false);
@@ -235,6 +237,7 @@ function FormField({
   subtitle?: string;
 }) {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   return (
     <View>
       <FieldLabel label={label} required={required} />
@@ -243,6 +246,8 @@ function FormField({
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
         maxLength={maxLength}
         multiline={multiline}
         numberOfLines={multiline ? 3 : 1}

@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import type { Measurement } from '../lib/api';
 import { PRESETS, PRESET_TYPES } from '@shared/lib/measurementPresets';
 import BcsPicker from './BcsPicker';
-import { useThemeColors } from '../hooks/useThemeColors';
+import { useThemeColors, useThemeMode } from '../hooks/useThemeColors';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { VALID_MEASUREMENT_TYPES, MEASUREMENT_TYPE_LABELS_LONG } from '@shared/lib/constants';
 
@@ -17,6 +17,7 @@ const TYPE_OPTIONS = VALID_MEASUREMENT_TYPES.map(value => ({ value, label: MEASU
 
 export default function MeasurementForm({ catId, onAdded }: Props) {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   const { prefs } = usePreferences();
   const [open, setOpen] = useState(false);
   const [type, setType] = useState('weight');
@@ -264,9 +265,11 @@ export default function MeasurementForm({ catId, onAdded }: Props) {
                 onChangeText={setWeightValue}
                 placeholder="e.g. 9.4"
                 placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
                 keyboardType="decimal-pad"
                 style={{
-                  backgroundColor: colors.card,
+                  backgroundColor: colors.surface,
                   borderWidth: 1,
                   borderColor: colors.rim,
                   borderRadius: 12,

@@ -24,3 +24,14 @@ export function useThemeColors(): Palette {
   const mode = colorScheme ?? 'dark';
   return familyPalettes[family][mode];
 }
+
+/**
+ * The active mode ('light' | 'dark') for native controls that take their own
+ * appearance — date wheels (`themeVariant`) and keyboards (`keyboardAppearance`).
+ * These must follow the app's theme, not a fixed value: a date wheel forced to
+ * 'dark' draws white numerals, which vanish on a light theme's background.
+ */
+export function useThemeMode(): 'light' | 'dark' {
+  const { colorScheme } = useColorScheme();
+  return colorScheme === 'light' ? 'light' : 'dark';
+}

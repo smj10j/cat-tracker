@@ -3,7 +3,7 @@ import { View, Text, Pressable, TextInput, ScrollView, Platform } from 'react-na
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { api } from '../lib/api';
 import type { JournalEntry } from '../lib/api';
-import { useThemeColors } from '../hooks/useThemeColors';
+import { useThemeColors, useThemeMode } from '../hooks/useThemeColors';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { VALID_JOURNAL_TAGS, JOURNAL_TAG_LABELS, LIMITS } from '@shared/lib/constants';
 import {
@@ -40,6 +40,7 @@ function localDateFromISO(iso: string): string {
  */
 export default function JournalForm({ mode, catId, entry, onSaved, onCancel, onDeleted }: Props) {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   const { prefs } = usePreferences();
 
   const [text, setText] = useState(entry?.text ?? '');
@@ -130,6 +131,8 @@ export default function JournalForm({ mode, catId, entry, onSaved, onCancel, onD
         onChangeText={setText}
         placeholder="What did you observe? (e.g. hid under the bed most of the day)"
         placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
         multiline
         maxLength={LIMITS.JOURNAL_TEXT}
         textAlignVertical="top"
@@ -213,7 +216,8 @@ export default function JournalForm({ mode, catId, entry, onSaved, onCancel, onD
             value={parseDate(date)}
             mode="date"
             display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-            themeVariant="dark"
+            themeVariant={themeMode}
+                  textColor={colors.ink}
             maximumDate={new Date()}
             onChange={(_event, selected) => {
               if (Platform.OS === 'android') setShowDatePicker(false);

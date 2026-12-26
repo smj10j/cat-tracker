@@ -7,7 +7,7 @@ import { api } from '../lib/api';
 import type { Cat } from '../lib/api';
 import { PRESETS, PRESET_TYPES } from '@shared/lib/measurementPresets';
 import BcsPicker from './BcsPicker';
-import { useThemeColors } from '../hooks/useThemeColors';
+import { useThemeColors, useThemeMode } from '../hooks/useThemeColors';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { VALID_MEASUREMENT_TYPES, MEASUREMENT_TYPE_LABELS } from '@shared/lib/constants';
 
@@ -20,6 +20,7 @@ const TYPE_OPTIONS = VALID_MEASUREMENT_TYPES.map(value => ({ value, label: MEASU
 
 export default function QuickAdd({ open, onClose }: Props) {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   const { prefs } = usePreferences();
   const [cats, setCats] = useState<Cat[]>([]);
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -301,10 +302,12 @@ export default function QuickAdd({ open, onClose }: Props) {
                             onChangeText={setWeightValue}
                             placeholder="e.g. 9.4"
                             placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
                             keyboardType="decimal-pad"
                             returnKeyType="done"
                             style={{
-                              backgroundColor: colors.card,
+                              backgroundColor: colors.surface,
                               borderWidth: 1,
                               borderColor: colors.rim,
                               borderRadius: 12,

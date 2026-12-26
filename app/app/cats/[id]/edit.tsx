@@ -9,7 +9,7 @@ import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { api } from '../../../lib/api';
 import CatAvatar from '../../../components/CatAvatar';
-import { useThemeColors } from '../../../hooks/useThemeColors';
+import { useThemeColors, useThemeMode } from '../../../hooks/useThemeColors';
 import { useResponsiveLayout } from '../../../hooks/useResponsiveLayout';
 import { ResponsiveContainer } from '../../../components/ResponsiveContainer';
 import { parseDate, formatDateStr } from '../../../lib/dateHelpers';
@@ -20,6 +20,7 @@ function isTempMicrochip(id: string | null | undefined): boolean {
 
 export default function EditCatScreen() {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   const { rv } = useResponsiveLayout();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -295,7 +296,8 @@ export default function EditCatScreen() {
                   value={form.birthdate ? parseDate(form.birthdate) : new Date()}
                   mode="date"
                   display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                  themeVariant="dark"
+                  themeVariant={themeMode}
+                  textColor={colors.ink}
                   maximumDate={new Date()}
                   onChange={(_event, selected) => {
                     if (Platform.OS === 'android') setShowBirthdatePicker(false);
@@ -380,7 +382,8 @@ export default function EditCatScreen() {
                       value={deceasedDate ? parseDate(deceasedDate) : new Date()}
                       mode="date"
                       display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                      themeVariant="dark"
+                      themeVariant={themeMode}
+                  textColor={colors.ink}
                       maximumDate={new Date()}
                       onChange={(_event, selected) => {
                         if (Platform.OS === 'android') setShowDeceasedDatePicker(false);
@@ -397,6 +400,8 @@ export default function EditCatScreen() {
                     onChangeText={(t) => setMemorialNote(t.slice(0, 1024))}
                     placeholder={`What made ${catName} special\u2026`}
                     placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
                     multiline
                     numberOfLines={4}
                     maxLength={1024}
@@ -548,7 +553,8 @@ export default function EditCatScreen() {
                 value={deceasedDate ? parseDate(deceasedDate) : new Date()}
                 mode="date"
                 display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                themeVariant="dark"
+                themeVariant={themeMode}
+                  textColor={colors.ink}
                 maximumDate={new Date()}
                 onChange={(_event, selected) => {
                   if (Platform.OS === 'android') setShowDeceasedDatePickerModal(false);
@@ -566,6 +572,8 @@ export default function EditCatScreen() {
               onChangeText={(t) => setMemorialNote(t.slice(0, 1024))}
               placeholder="The bravest cat..."
               placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
               multiline
               numberOfLines={3}
               maxLength={1024}
@@ -642,6 +650,7 @@ function FormField({
   subtitle?: string;
 }) {
   const colors = useThemeColors();
+  const themeMode = useThemeMode();
   return (
     <View>
       <FieldLabel label={label} required={required} />
@@ -650,6 +659,8 @@ function FormField({
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={colors.inkDim}
+                keyboardAppearance={themeMode}
+                selectionColor={colors.brand}
         maxLength={maxLength}
         multiline={multiline}
         numberOfLines={multiline ? 3 : 1}

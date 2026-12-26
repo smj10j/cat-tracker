@@ -41,6 +41,8 @@ Every API route except `/api/health`, `/api/auth/login`, `/api/auth/callback`, `
 
 The one other door is `/aura/v1/` (PRD-aura-api), which has a token of its own: a session doesn't open it, and its token isn't a session, so it opens nothing under `/api`. `worker/src/__tests__/routes/aura.test.ts` tries the token on every route.
 
+What that token reads and writes, for the one household in `AURA_HOUSEHOLD_ID` and only its living cats: the day (names, feeds of the last 36 hours, last weight, medicine due), each cat's profile photo (`GET /aura/v1/photo/:cat`), and noting or taking back a feed, a dose or a weight. The photo is read from the cat's own key in the bucket (`cats/<id>/photo.jpg`); the address in `photo_url` is never followed and never handed out, so an address an editor set by hand reaches nothing through this door. Whoever holds the token can therefore see those cats' photos — treat it like the health data it already opens.
+
 ### 2. Fail closed
 When in doubt, return 401 or 404. Do not expose whether a resource exists if the requester lacks access. The API returns 404 (not 403) for ownership failures to avoid leaking resource existence.
 
@@ -67,7 +69,7 @@ OAuth credentials and API keys are stored as Cloudflare Worker secrets, not in `
 - `APPLE_SERVICE_ID`, `APPLE_PRIVATE_KEY`, `APPLE_TEAM_ID`, `APPLE_KEY_ID` — Apple Sign In
 - `RESEND_API_KEY` — transactional email
 - `OAUTH_REDIRECT_BASE` — OAuth redirect URL (env var)
-- `AURA_TOKEN` — Aura's narrow token, compared in constant time; `AURA_HOUSEHOLD_ID` — the one household it is about. To shut Aura out, delete either
+- `AURA_TOKEN` — Aura's narrow token, compared in constant time; `AURA_HOUSEHOLD_ID` — the one household it is about (its cats' day and photos). To shut Aura out, delete either
 
 Apple API keys for EAS Build/Submit are stored in `keys/` (gitignored).
 

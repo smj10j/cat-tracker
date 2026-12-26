@@ -176,9 +176,38 @@ describe('Aura: a cat\'s photo', () => {
     for (const id of ['past', 'other', 'oscar', 'luna', 'nobody', '..%2Fother', 'x'.repeat(65)]) {
       expect((await photo(id)).status, id).toBe(404)
     }
-    // An address from somewhere else is never followed.
-    await env.DB.prepare("UPDATE cats SET photo_url = 'https://elsewhere.example/x.jpg' WHERE id = 'luna'").run()
-    expect((await photo('luna')).status).toBe(404)
+  })
+
+  // `PUT /api/cats/:id` lets an editor set any address as a cat's photo. Aura's door reads the
+  // cat's own place in the bucket and nothing else, whatever that address says.
+  it('is the cat\'s own stored picture, whatever address the cat was given: none is followed', async () => {
+    const OTHERS = new Uint8Array([0xff, 0xd8, 0xff, 9, 9, 9])
+    await give('luna', '?v=1')
+    await env.PHOTOS.put('cats/other/photo.jpg', OTHERS, { httpMetadata: { contentType: 'image/jpeg' } })
+    const out = vi.spyOn(globalThis, 'fetch')
+    try {
+      for (const address of [
+        'https://elsewhere.example/x.jpg',                // somewhere else altogether
+        'https://photos.example/cats/other/photo.jpg',    // another household's cat, in the same bucket
+        'cats/other/photo.jpg', '../other/photo.jpg',
+      ]) {
+        await env.DB.prepare('UPDATE cats SET photo_url = ? WHERE id = ?').bind(address, 'luna').run()
+        const res = await photo('luna')
+        expect(res.status, address).toBe(200)
+        expect(new Uint8Array(await res.arrayBuffer()), address).toEqual(PICTURE)
+        const day = await getDay()
+        expect(day.cats[0]!.photo, address).toBe('1')
+        expect(JSON.stringify(day)).not.toContain('example')
+      }
+      expect(out).not.toHaveBeenCalled()
+
+      // With such an address and nothing stored for the cat itself, there is no photo.
+      await env.PHOTOS.delete('cats/luna/photo.jpg')
+      expect((await photo('luna')).status).toBe(404)
+      expect(out).not.toHaveBeenCalled()
+    } finally {
+      out.mockRestore()
+    }
   })
 })
 

@@ -134,6 +134,7 @@ iPhone 6.7" / 6.9" App Store screenshots: **1284×2778** or **1242×2688**. Resi
 - **Commit**: a68524e (a68524ed7b62afb1647610d1d6eb24b08bd3326a)
 - **Commit message**: docs: local iOS builds need an Expo session; note v1.0.7 build is waiting on sign-in
 - **App Store Connect**: https://appstoreconnect.apple.com/apps/6762031793/testflight/ios
-- **Status**: Submitted to TestFlight
+- **TestFlight**: 2026-12-26
+- **App Store Review**: 2026-12-26 (submitted)
 - **Scope**: PRD-care-schedules — monthly items pinned to a day of the month; tapering schedules with per-dose amounts; Important items re-notify every 1–24 h (default 6) until given or skipped; care-item form regrouped (What / Schedule / Reminders / More options) with a plain-words schedule summary; date wheels, keyboards and entry fields follow the theme (iPad washed-out numbers); duplicate reminders an hour apart fixed server-side
 - **Build note**: built on Xcode 26.4. Upload warning 90725: from April 2027 uploads must be built with the iOS 27 SDK (Xcode 27+), so the Xcode 26.4 pin has to be lifted before then.

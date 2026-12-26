@@ -89,6 +89,8 @@ Local IPA builds require **Xcode 26.4 (17E192)** — `/Applications/Xcode-26.4.0
 
 Xcode 26.6 **cannot archive this project**: its iphonesimulator SDK is build `23F81a` and Apple ships no matching simulator runtime (newest downloadable is `23F77`). `actool` needs a matching runtime for the expo-dev-launcher asset catalog, so `CompileAssetCatalogVariant` fails and the archive dies. Expo's error detector misreports this as "No simulator runtime version from [...] available" — the real failure is `** ARCHIVE FAILED **` further up the xcodebuild log. Xcode 26.4's SDK (`23E237`) pairs with the installed iOS 26.4 runtime (`23E244`) and archives cleanly.
 
+**Deadline:** App Store Connect warned on the 2026-12-26 upload (code 90725) that from **April 2027** builds must use the iOS 27 SDK (Xcode 27 or later). The 26.4 pin must be lifted before then — verify the project archives on Xcode 27 well ahead of that date.
+
 If a macOS/Xcode update re-selects a newer Xcode, the build will fail at the archive step. Either re-select 26.4, or check whether Apple has since published a runtime matching the newer SDK.
 
 #### Expo sign-in requirement (learned 2026-12-26)

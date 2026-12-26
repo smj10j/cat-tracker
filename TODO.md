@@ -7,6 +7,18 @@
 
 ---
 
+## Phase 68: Aura feed lands in the Food tab (PRD-aura-api) (2026-12-26)
+
+Triggered by: owner — a feed tapped in Aura was a `fed` measurement, which the iOS history has no tab for. A tap should read as the cat ate All of its food.
+
+- [x] PRD-aura-api decision, API.md § Aura
+- [x] Worker: `POST /aura/v1/feed` stores `food` = All (3); old `fed` rows still count as fed; tests
+- [x] Shared: comment on the `fed` label (kept for old rows)
+- [x] Tests: shared 423, worker 252, frontend 119, app 178; drift clean. Worker ec0b07d5 deployed (web not redeployed: only a comment changed in shared)
+- [ ] Owner's call: Luna's one existing `fed` row (2026-12-26 20:33 UTC) is still `fed`, so it shows only in the web All tab
+
+---
+
 ## Phase 67: Care Schedules v2 (PRD-care-schedules) (2026-12-26)
 
 Triggered by: owner bug/feature list — day-of-month, iPad contrast, duplicate 9/10 AM reminders, persistent reminders, tapers, form review.

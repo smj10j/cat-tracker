@@ -200,7 +200,14 @@ describe('Aura: noting', () => {
       expect((await res.json() as Day).cats[0]!.fed).toHaveLength(1)
     }
     const rows = await env.DB.prepare('SELECT cat_id, type, value, unit FROM measurements').all()
-    expect(rows.results).toEqual([{ cat_id: 'luna', type: 'fed', value: 1, unit: 'scale' }])
+    // As the apps would log "ate All", so it lands in the Food tab on both platforms.
+    expect(rows.results).toEqual([{ cat_id: 'luna', type: 'food', value: 3, unit: 'scale' }])
+  })
+
+  it('a feed stored the old way, as `fed`, still counts as fed', async () => {
+    await addMeasurement('luna', 'fed', 1, 'scale', Date.now() - HOUR)
+    expect((await getDay()).cats[0]!.fed).toHaveLength(1)
+    expect((await post('feed', { key: 'key-00001', cat: 'luna', after: '' })).status).toBe(409)
   })
 
   it('a cat fed since `after` is not fed again', async () => {

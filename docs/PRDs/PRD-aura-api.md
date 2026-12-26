@@ -22,8 +22,8 @@ Requests and answers: docs/API.md § Aura.
 
 ## Decisions
 
-- **A feed from Aura is a measurement of its own type, `fed`.** A `food` entry says how much was eaten; a tap doesn't know that, and a made-up "All" would hide a real loss of appetite from the trends. `fed` shows in the history and enters no trend, correlation or vet export. It isn't offered in the apps' forms.
-- **In the other direction,** a `food` entry above "None" counts as fed.
+- **A feed from Aura is a `food` entry of "All"** (value 3, unit `scale`), the same as one logged in the apps: it shows in the Food tab's chart and history on both platforms. Owner's decision, 2026-12-26, replacing the first design, a type of its own (`fed`), which the iOS history had no tab for. What it costs: a tap doesn't know how much was eaten, so it enters the food trend, the correlations and the vet export as "All"; a cat that ate less should be logged in the apps instead, or corrected there.
+- **In the other direction,** a `food` entry above "None" counts as fed. So does a `fed` entry from the first design; its label stays in the shared constants so that such a row still reads "Fed · Yes" in the web history.
 - **Medicine** is every active scheduled care item except vaccine, exam, dental, bloodwork and surgery. As-needed items have no schedule, so they aren't in the day; a dose logged for one in the apps is a record there, not something due here.
 - **One table, `aura_entries`,** holds each key for a week, so that a repeat is known and only Aura's own entries can be taken back.
 

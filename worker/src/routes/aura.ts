@@ -19,7 +19,8 @@ const KEEP_KEYS = 7 * 24 * HOUR
 const MIN_TOKEN = 32
 const GRAMS_PER_LB = 453.59237
 
-// Fed: a tap from Aura ('fed', which says nothing about appetite), or a food entry where something was eaten.
+// Fed: a food entry where something was eaten, which is also what a tap from Aura stores ('All').
+// 'fed' is what a tap stored before 2026-12-26; those rows still count.
 const IS_FED = `(m.type = 'fed' OR (m.type = 'food' AND m.value > 0))`
 // Care items of these types are visits and checks, not something given at home.
 const NOT_MEDICINE = `('vaccine', 'exam', 'dental', 'bloodwork', 'surgery')`
@@ -191,7 +192,7 @@ aura.post('/feed', async (c) => {
                  AND unixepoch(m.measured_at) BETWEEN ? AND ? AND unixepoch(m.measured_at) > ?)))`
       ).bind(key, now, id, cat, household(c), now - PAST, now + EARLY, after),
       db.prepare(
-        `INSERT INTO measurements (id, cat_id, type, value, unit, measured_at) VALUES (?, ?, 'fed', 1, 'scale', ?)`
+        `INSERT INTO measurements (id, cat_id, type, value, unit, measured_at) VALUES (?, ?, 'food', 3, 'scale', ?)`
       ).bind(id, cat, new Date(now * 1000).toISOString()),
       forgetOldKeys(db, now),
     ])

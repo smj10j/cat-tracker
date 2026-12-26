@@ -15,7 +15,7 @@ export const MEASUREMENT_TYPE_LABELS: Record<string, string> = {
   activity: 'Activity', vomiting: 'Vomiting',
   bcs: 'Body Condition',
   play: 'Play',
-  fed: 'Fed', // noted by Aura; not offered in forms, and says nothing about appetite
+  fed: 'Fed', // what a tap in Aura stored before 2026-12-26 (now a food entry of All); kept so old rows have a label
 }
 
 /** Extended labels for form contexts ("Food Intake" instead of "Food") */

@@ -1224,7 +1224,7 @@ A narrow door for another program of the owner's, on the Worker only (the Pages 
 
 **200** — done, or already done with this key. **409** — nothing was done: the cat was fed since `after`, the dose is given already, or it can't be taken back (too late, changed since, or not noted here). **404** — no such cat or dose in the day. **400** — malformed. **401** — wrong or no token.
 
-A feed is stored as a measurement of type `fed` (value 1, unit `scale`), which `POST /api/cats/:id/measurements` doesn't accept.
+A feed is stored as a `food` measurement of "All" (value 3, unit `scale`), like one logged in the apps. Before 2026-12-26 it was a type of its own, `fed` (value 1), which still counts as fed in the day.
 
 ---
 

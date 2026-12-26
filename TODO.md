@@ -15,7 +15,7 @@ Triggered by: owner — a feed tapped in Aura was a `fed` measurement, which the
 - [x] Worker: `POST /aura/v1/feed` stores `food` = All (3); old `fed` rows still count as fed; tests
 - [x] Shared: comment on the `fed` label (kept for old rows)
 - [x] Tests: shared 423, worker 252, frontend 119, app 178; drift clean. Worker ec0b07d5 deployed (web not redeployed: only a comment changed in shared)
-- [ ] Owner's call: Luna's one existing `fed` row (2026-12-26 20:33 UTC) is still `fed`, so it shows only in the web All tab
+- [x] Prod: Luna's one existing `fed` row (2026-12-26 20:33 UTC) converted to `food` = All at the owner's request; no `fed` rows remain
 
 ---
 

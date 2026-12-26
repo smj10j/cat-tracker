@@ -58,6 +58,7 @@
 | [PRD-notes-journal.md](PRD-notes-journal.md) | Observations Journal | `Implemented` | 2026-07-02 |
 | [PRD-actionable-notifications.md](PRD-actionable-notifications.md) | Actionable Notifications & Daily Digest | `Implemented` | 2026-07-02 |
 | [PRD-trend-window.md](PRD-trend-window.md) | Trend Evaluation Window — Stale Alerts After a Resolved Loss | `Implemented` | 2026-08-21 |
+| [PRD-aura-api.md](PRD-aura-api.md) | A Narrow API for Aura | `Approved` | 2026-12-26 |
 | [PRD-onboarding.md](PRD-onboarding.md) | First-Run Onboarding & Empty-State Guidance | `Draft` | 2026-07-02 |
 | [PRD-sitter-live-link.md](PRD-sitter-live-link.md) | Sitter Live Share Link | `Draft` | 2026-07-02 |
 | [PRD-ios-widgets.md](PRD-ios-widgets.md) | iOS Widgets & Siri Shortcuts | `Draft` | 2026-07-02 |
@@ -904,5 +905,17 @@ Nothing rejected yet.
 
 ---
 
+### PRD-aura-api.md — A Narrow API for Aura
 
-*Last updated: 2026-08-21*
+| | |
+|---|---|
+| **Status** | `Approved` |
+| **Last updated** | 2026-12-26 |
+
+**Problem:** Aura, a private home screen of the owner's, should show and note feeds, doses and weights; a session is too much to give it.
+
+**Built, not yet deployed:** `/aura/v1/` with its own token, for one household: the day, a feed, a dose, a weight, and taking one back within ten minutes. Mark `Implemented` once it is deployed.
+
+---
+
+*Last updated: 2026-12-26*

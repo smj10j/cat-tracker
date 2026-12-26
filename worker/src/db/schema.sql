@@ -280,3 +280,13 @@ CREATE TABLE IF NOT EXISTS care_item_mutes (
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (user_id, medication_id)
 );
+
+-- What Aura noted (PRD-aura-api, 2026-12-26): so that a repeated key counts once and only
+-- Aura's own entries can be taken back. New table: `db:migrate:remote` creates it, no ALTER needed.
+CREATE TABLE IF NOT EXISTS aura_entries (
+  key    TEXT PRIMARY KEY,            -- made up by Aura for each tap; 'undo:<key>' when it was taken back
+  what   TEXT NOT NULL,               -- 'feed'|'weight'|'dose'|'undo'
+  ref    TEXT NOT NULL,               -- the measurement or dose; NOT NULL is what refuses an entry that can't be made
+  stock  INTEGER NOT NULL DEFAULT 0,  -- 1 if the dose took one from the supply
+  at     INTEGER NOT NULL             -- unix seconds; forgotten after a week
+);

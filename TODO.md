@@ -7,6 +7,16 @@
 
 ---
 
+## Phase 66: A narrow API for Aura (PRD-aura-api) (2026-12-26)
+
+- [x] PRD, REGISTRY, API.md, SECURITY.md
+- [x] Worker: `/aura/v1/` (day, feed, dose, weight, undo) with its own token; `aura_entries` table; tests
+- [x] Shared: label for the `fed` measurement type
+- [ ] Owner: migrate, deploy the Worker (and the web frontend, for the label), set `AURA_HOUSEHOLD_ID` and `AURA_TOKEN`
+- [ ] REGISTRY.md: mark `Implemented`
+
+---
+
 ## Phase 65: Trend evaluation window — stale weight alerts (PRD-trend-window) (2026-08-21)
 
 Triggered by: owner reported that Luna, stable at 8.25 lb for 3 months after an earlier decline from 9.0 lb, still shows a `concerning` alert citing a weekly loss percentage. Reproduced: every period classifies `ok`; the alert comes entirely from the unconditional cumulative loss-from-peak branch and clears only when the old data ages out of the 180-day referencePeak window.

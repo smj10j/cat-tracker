@@ -39,6 +39,8 @@ iOS App ──HTTPS──▶ Cloudflare Worker (cat-tracker-api) ←── Beare
 ### 1. Authentication by default
 Every API route except `/api/health`, `/api/auth/login`, `/api/auth/callback`, `/api/auth/apple-native`, `/api/config`, and `/api/household/invites/preview` requires a valid session. The `requireAuth` middleware validates the session token (Bearer header or cookie) before any business logic runs. There is no "opt-in" to auth — routes are protected unless explicitly excluded.
 
+The one other door is `/aura/v1/` (PRD-aura-api), which has a token of its own: a session doesn't open it, and its token isn't a session, so it opens nothing under `/api`. `worker/src/__tests__/routes/aura.test.ts` tries the token on every route.
+
 ### 2. Fail closed
 When in doubt, return 401 or 404. Do not expose whether a resource exists if the requester lacks access. The API returns 404 (not 403) for ownership failures to avoid leaking resource existence.
 
@@ -65,6 +67,7 @@ OAuth credentials and API keys are stored as Cloudflare Worker secrets, not in `
 - `APPLE_SERVICE_ID`, `APPLE_PRIVATE_KEY`, `APPLE_TEAM_ID`, `APPLE_KEY_ID` — Apple Sign In
 - `RESEND_API_KEY` — transactional email
 - `OAUTH_REDIRECT_BASE` — OAuth redirect URL (env var)
+- `AURA_TOKEN` — Aura's narrow token, compared in constant time; `AURA_HOUSEHOLD_ID` — the one household it is about. To shut Aura out, delete either
 
 Apple API keys for EAS Build/Submit are stored in `keys/` (gitignored).
 

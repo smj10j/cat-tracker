@@ -21,6 +21,10 @@ export type AppEnv = {
     APPLE_TEAM_ID: string
     /** Apple Sign In — Key ID for the private key */
     APPLE_KEY_ID: string
+    /** Aura's narrow token (at least 32 characters). Unset: /aura/v1/ doesn't exist */
+    AURA_TOKEN?: string
+    /** The one household /aura/v1/ is about. Unset: /aura/v1/ doesn't exist */
+    AURA_HOUSEHOLD_ID?: string
   }
   Variables: {
     userId: string

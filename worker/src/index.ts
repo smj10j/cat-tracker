@@ -14,6 +14,7 @@ import medicationsRoute, {
   generationWindowStart, effectiveAnchorStart, frequencyToDays,
   userLocalToday, userLocalHM, addDays,
 } from './routes/medications'
+import auraRoute from './routes/aura'
 import householdRoute, { householdPublic } from './routes/household'
 import { sendExpoPushNotifications, getStaleTokens, type ExpoPushMessage } from './lib/push'
 import { sendEmail } from './lib/email'
@@ -136,6 +137,9 @@ app.route('/api', journalRoute)
 app.route('/api', notificationPrefsRoute)
 app.route('/api', medicationsRoute)
 app.route('/api/household', householdRoute)
+
+// Aura's own door, with its own token: sessions don't open it, and its token opens nothing above.
+app.route('/aura/v1', auraRoute)
 
 export default {
   fetch: app.fetch,

@@ -118,5 +118,6 @@ export function getBcsPreset(value: number): BcsPreset | undefined {
  */
 export function getScaleValueLabel(type: string, value: number): string {
   if (type === 'bcs') return `${value}/9`
+  if (type === 'fed') return 'Yes'
   return getPresetLabel(type, value)
 }

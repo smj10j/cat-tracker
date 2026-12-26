@@ -1175,6 +1175,44 @@ Sends an invite email via Resend (non-fatal if email fails). Invite token expire
 
 ---
 
+### Aura (PRD-aura-api)
+
+A narrow door for another program of the owner's, on the Worker only (the Pages proxy forwards `/api/*` and not this). `Authorization: Bearer <AURA_TOKEN>`; no session opens it, and the token opens nothing else. Everything is about the household `AURA_HOUSEHOLD_ID`. If either setting is missing, or the token is shorter than 32 characters, the prefix answers 404 like any unknown path.
+
+| | Body |
+|---|---|
+| `GET /aura/v1/day` | |
+| `POST /aura/v1/feed` | `{ key, cat, after }` — `after`: when the caller last saw this cat fed (a time with a zone), or `""` |
+| `POST /aura/v1/dose` | `{ key, dose }` |
+| `POST /aura/v1/weight` | `{ key, cat, grams }` — a whole number, 100–20,000 |
+| `POST /aura/v1/undo` | `{ key }` — takes back what was noted with that key, for ten minutes |
+
+`key` is the caller's own for each tap: 8–64 of `A-Z a-z 0-9 _ -`. The same key twice is noted once. Bodies are at most 2 KB.
+
+**Response 200 and 409** — the day as it now is:
+```ts
+{
+  version: 1
+  at: string                    // when this was so
+  cats: {                       // living cats
+    id: string
+    name: string                // at most 60 characters
+    fed: string[]               // last 36 hours, oldest first, at most the last 40
+    weight?: { grams: number; at: string }
+    medicine: {                 // due from 36 hours ago to 24 hours ahead; skipped doses left out
+      id: string; name: string; amount: string  // at most 60 and 40 characters
+      due: string; given: string                // given: "" if it wasn't yet
+    }[]
+  }[]
+}
+```
+
+**200** — done, or already done with this key. **409** — nothing was done: the cat was fed since `after`, the dose is given already, or it can't be taken back (too late, changed since, or not noted here). **404** — no such cat or dose in the day. **400** — malformed. **401** — wrong or no token.
+
+A feed is stored as a measurement of type `fed` (value 1, unit `scale`), which `POST /api/cats/:id/measurements` doesn't accept.
+
+---
+
 ## Error Responses
 
 All error responses follow the same shape:
@@ -1247,5 +1285,7 @@ Defined in `worker/src/types.ts`:
 | `APPLE_PRIVATE_KEY` | string | Apple Sign In — ES256 private key (PEM format) for generating client secrets |
 | `APPLE_TEAM_ID` | string | Apple Sign In — Team ID from Apple Developer portal |
 | `APPLE_KEY_ID` | string | Apple Sign In — Key ID for the private key |
+| `AURA_TOKEN` | string, optional | Opens `/aura/v1/` and nothing else; at least 32 characters |
+| `AURA_HOUSEHOLD_ID` | string, optional | The household `/aura/v1/` is about |
 
 These are set as Worker secrets/env vars in the Cloudflare dashboard (not in `wrangler.toml`).

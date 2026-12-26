@@ -118,6 +118,11 @@ describe('getScaleValueLabel', () => {
     expect(getScaleValueLabel('bcs', 6)).toBe('6/9')
   })
 
+  it('renders a feed noted by Aura as a word, and offers it in no form', () => {
+    expect(getScaleValueLabel('fed', 1)).toBe('Yes')
+    expect(PRESET_TYPES.has('fed')).toBe(false)
+  })
+
   it('renders behavioral scales with their preset word', () => {
     expect(getScaleValueLabel('activity', 2)).toBe('Normal')
   })

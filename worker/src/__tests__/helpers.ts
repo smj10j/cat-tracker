@@ -209,6 +209,13 @@ CREATE TABLE IF NOT EXISTS care_item_mutes (
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (user_id, medication_id)
 );
+CREATE TABLE IF NOT EXISTS aura_entries (
+  key    TEXT PRIMARY KEY,
+  what   TEXT NOT NULL,
+  ref    TEXT NOT NULL,
+  stock  INTEGER NOT NULL DEFAULT 0,
+  at     INTEGER NOT NULL
+);
 `
 
 /** Apply the full schema DDL to the test database (idempotent). */
@@ -224,6 +231,7 @@ export async function applySchema(): Promise<void> {
 
 export async function clearDb(): Promise<void> {
   await env.DB.exec(`
+    DELETE FROM aura_entries;
     DELETE FROM audit_log;
     DELETE FROM rate_limits;
     DELETE FROM apple_token_cache;

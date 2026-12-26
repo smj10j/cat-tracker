@@ -8,7 +8,7 @@ import {
 } from './medications'
 
 // The narrow door for Aura, the owner's private home screen (docs/PRDs/PRD-aura-api.md).
-// One token opens these five paths, for one household, and nothing else; no session opens them.
+// One token opens these six paths, for one household, and nothing else; no session opens them.
 
 const HOUR = 3600
 const PAST = 36 * HOUR        // feeds and doses this far back are in the day
@@ -75,7 +75,7 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
   // The limits on cats and doses are one more than Aura takes: it then refuses the day, rather than show it with one missing.
   const [cats, fed, weights, doses] = await db.batch([
     db.prepare(
-      `SELECT id, name FROM cats WHERE household_id = ? AND deceased_at IS NULL ORDER BY created_at, id LIMIT 13`
+      `SELECT id, name, photo_url FROM cats WHERE household_id = ? AND deceased_at IS NULL ORDER BY created_at, id LIMIT 13`
     ).bind(hh),
     db.prepare(
       `SELECT m.cat_id, unixepoch(m.measured_at) AS at
@@ -103,7 +103,7 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
        ORDER BY d.due_at, d.id LIMIT 101`
     ).bind(hh, sqlTime(now - PAST), sqlTime(now + AHEAD)),
   ]) as unknown as [
-    { results: { id: string; name: string }[] },
+    { results: { id: string; name: string; photo_url: string | null }[] },
     { results: { cat_id: string; at: number }[] },
     { results: { cat_id: string; value: number; unit: string; at: number }[] },
     { results: { id: string; cat_id: string; name: string; dose: string | null; due: number; given: number | null }[] },
@@ -127,6 +127,7 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
           due: iso(x.due),
           given: x.given === null ? '' : iso(x.given),
         })),
+        photo: cat.photo_url ? (/[?&]v=(\d{1,20})$/.exec(cat.photo_url)?.[1] ?? '1') : undefined,
       }
     }),
   }, status)
@@ -171,6 +172,18 @@ aura.use('*', requireAura)
 aura.use('*', bodyLimit({ maxSize: 2048, onError: (c) => c.json({ error: 'Bad request' }, 400) }))
 
 aura.get('/day', (c) => day(c))
+
+// The photo the apps show in a circle. It was cropped to a square when it was saved, so there is no crop to tell.
+aura.get('/photo/:cat', async (c) => {
+  const cat = text(c.req.param('cat'), ID)
+  if (!cat) return gone(c)
+  const has = await c.env.DB.prepare(
+    'SELECT id FROM cats WHERE id = ? AND household_id = ? AND deceased_at IS NULL AND photo_url IS NOT NULL'
+  ).bind(cat, household(c)).first()
+  const photo = has && await c.env.PHOTOS.get(`cats/${cat}/photo.jpg`)
+  if (!photo) return gone(c)
+  return new Response(photo.body, { headers: { 'Content-Type': 'image/jpeg' } })
+})
 
 aura.post('/feed', async (c) => {
   const db = c.env.DB

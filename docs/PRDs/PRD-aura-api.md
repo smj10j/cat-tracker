@@ -24,7 +24,7 @@ Requests and answers: docs/API.md § Aura.
 
 - **A feed from Aura is a measurement of its own type, `fed`.** A `food` entry says how much was eaten; a tap doesn't know that, and a made-up "All" would hide a real loss of appetite from the trends. `fed` shows in the history and enters no trend, correlation or vet export. It isn't offered in the apps' forms.
 - **In the other direction,** a `food` entry above "None" counts as fed.
-- **Medicine** is every active scheduled care item except vaccine, exam, dental, bloodwork and surgery. As-needed items have no doses, so they aren't in the day.
+- **Medicine** is every active scheduled care item except vaccine, exam, dental, bloodwork and surgery. As-needed items have no schedule, so they aren't in the day; a dose logged for one in the apps is a record there, not something due here.
 - **One table, `aura_entries`,** holds each key for a week, so that a repeat is known and only Aura's own entries can be taken back.
 
 ## Not in it

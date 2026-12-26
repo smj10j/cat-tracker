@@ -24,6 +24,10 @@ const GRAMS_PER_LB = 453.59237
 const IS_FED = `(m.type = 'fed' OR (m.type = 'food' AND m.value > 0))`
 // Care items of these types are visits and checks, not something given at home.
 const NOT_MEDICINE = `('vaccine', 'exam', 'dental', 'bloodwork', 'surgery')`
+// Medicine in the day: active, given at home, and on a schedule. An as-needed item has no schedule,
+// but the apps' "log a dose" writes a dose row for it (already given, due when it was given); that row
+// is a record, not something due, so it stays out of the day and can't be given here.
+const IS_MEDICINE = `(m.is_active = 1 AND m.type NOT IN ${NOT_MEDICINE} AND m.frequency != 'as_needed')`
 
 type Ctx = Context<AppEnv>
 type DB = AppEnv['Bindings']['DB']
@@ -94,7 +98,7 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
          CASE WHEN d.administered_at IS NOT NULL THEN COALESCE(unixepoch(d.administered_at), unixepoch(d.due_at)) END AS given
        FROM cats c JOIN medications m ON m.cat_id = c.id JOIN medication_doses d ON d.medication_id = m.id
        WHERE c.household_id = ? AND c.deceased_at IS NULL
-         AND m.is_active = 1 AND m.type NOT IN ${NOT_MEDICINE}
+         AND ${IS_MEDICINE}
          AND d.skipped = 0 AND d.due_at BETWEEN ? AND ?
        ORDER BY d.due_at, d.id LIMIT 101`
     ).bind(hh, sqlTime(now - PAST), sqlTime(now + AHEAD)),
@@ -251,7 +255,7 @@ aura.post('/dose', async (c) => {
     `SELECT d.administered_at FROM medication_doses d
      JOIN medications m ON m.id = d.medication_id JOIN cats c ON c.id = m.cat_id
      WHERE d.id = ? AND c.household_id = ? AND c.deceased_at IS NULL
-       AND m.is_active = 1 AND m.type NOT IN ${NOT_MEDICINE}
+       AND ${IS_MEDICINE}
        AND d.skipped = 0 AND d.due_at BETWEEN ? AND ?`
   ).bind(dose, household(c), sqlTime(now - PAST), sqlTime(now + AHEAD)).first<{ administered_at: string | null }>()
   if (!med || !known) return gone(c)

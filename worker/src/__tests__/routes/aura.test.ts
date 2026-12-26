@@ -166,6 +166,9 @@ describe('Aura: the day', () => {
     await addDose('ended', 'med-3', now + HOUR)
     await addMedicine('med-4', 'other')
     await addDose('elsewhere', 'med-4', now + HOUR)
+    // An as-needed item: the apps' "log a dose" leaves a given dose row, which is not something due.
+    await addMedicine('med-5', 'luna', { frequency: 'as_needed' })
+    await addDose('logged', 'med-5', now - 3 * HOUR, sqlTime(now - 3 * HOUR))
 
     const day = await getDay()
     expect(day.version).toBe(1)
@@ -252,11 +255,13 @@ describe('Aura: noting', () => {
     await addDose('skipped', 'med-1', Date.now(), null, 1)
     await addMedicine('med-2', 'other')
     await addDose('elsewhere', 'med-2', Date.now())
+    await addMedicine('med-3', 'luna', { frequency: 'as_needed' })
+    await addDose('as-needed', 'med-3', Date.now())
     for (const cat of ['other', 'past', 'nobody']) {
       expect((await post('feed', { key: 'key-00001', cat, after: '' })).status).toBe(404)
       expect((await post('weight', { key: 'key-00001', cat, grams: 4000 })).status).toBe(404)
     }
-    for (const dose of ['far', 'skipped', 'elsewhere', 'nothing']) {
+    for (const dose of ['far', 'skipped', 'elsewhere', 'as-needed', 'nothing']) {
       expect((await post('dose', { key: 'key-00001', dose })).status).toBe(404)
     }
     expect(await count('SELECT COUNT(*) AS n FROM measurements')).toBe(0)

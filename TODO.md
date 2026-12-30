@@ -13,7 +13,7 @@ Triggered by: owner — skip and snooze doses and care items from Aura, as the a
 
 - [x] PRD-aura-api decision, API.md § Aura, SECURITY.md, REGISTRY
 - [x] Worker: `POST /aura/v1/skip` and `/snooze`, their undo; `can`, `snoozed`, `skipped` in the day; tests
-- [ ] Owner: merge and deploy the Worker (no migration)
+- [x] PR #5 reviewed, merged and deployed (worker 7ccd1f55, 2026-12-30; no migration). Tests: shared 423, worker 267, frontend 119, app 178. Without a token the two new paths answer 401. Not tried with Aura's token
 
 ---
 

@@ -1201,6 +1201,8 @@ A narrow door for another program of the owner's, on the Worker only (the Pages 
 | `POST /aura/v1/feed` | `{ key, cat, after }` — `after`: when the caller last saw this cat fed (a time with a zone), or `""` |
 | `POST /aura/v1/dose` | `{ key, dose }` |
 | `POST /aura/v1/weight` | `{ key, cat, grams }` — a whole number, 100–20,000 |
+| `POST /aura/v1/skip` | `{ key, dose }` — marks the dose skipped, as the apps' button does: nothing leaves the supply, no later dose moves |
+| `POST /aura/v1/snooze` | `{ key, dose, minutes }` — `minutes`: a whole number, 1–1,440, counted from now. The reminder comes again after it; snoozed again, the later one holds |
 | `POST /aura/v1/undo` | `{ key }` — takes back what was noted with that key, for ten minutes |
 
 `key` is the caller's own for each tap: 8–64 of `A-Z a-z 0-9 _ -`. The same key twice is noted once. Bodies are at most 2 KB.
@@ -1210,21 +1212,30 @@ A narrow door for another program of the owner's, on the Worker only (the Pages 
 {
   version: 1
   at: string                    // when this was so
+  can: ('skip' | 'snooze')[]    // what else can be done to a dose
   cats: {                       // living cats
     id: string
     name: string                // at most 60 characters
     fed: string[]               // last 36 hours, oldest first, at most the last 40
     weight?: { grams: number; at: string }
-    medicine: {                 // due from 36 hours ago to 24 hours ahead; skipped doses left out
+    medicine: {                 // due from 36 hours ago to 24 hours ahead; skipped doses left out: they are in `skipped`
       id: string; name: string; amount: string  // at most 60 and 40 characters
       due: string; given: string                // given: "" if it wasn't yet
+      snoozed?: string                          // put off until then; only while that is to come and it isn't given
+    }[]
+    skipped: {                  // the skipped doses of the same hours; never in `medicine`
+      id: string; name: string; amount: string; due: string
     }[]
     photo?: string              // there is a photo; this changes when the photo does. Never its address
   }[]
 }
 ```
 
-**200** — done, or already done with this key. **409** — nothing was done: the cat was fed since `after`, the dose is given already, or it can't be taken back (too late, changed since, or not noted here). **404** — no such cat or dose in the day. **400** — malformed. **401** — wrong or no token.
+**200** — done, or already done with this key. **409** — nothing was done: the cat was fed since `after`, the dose is given already (for `skip` and `snooze`: given, skipped or missed already), a snooze would end before the dose is due, or it can't be taken back (too late, changed since, or not noted here). **404** — no such cat or dose in the day. **400** — malformed. **401** — wrong or no token.
+
+`version` stays 1: `can`, `snoozed`, `skipped` and the two requests are additions.
+
+A skip or a snooze is taken back only while the dose is as this door left it. A snooze taken back leaves the dose due as it was, not at an earlier snooze. The last push time is put back; a dose that has had no push and whose hour has begun is left snoozed until now, so the next hourly run reminds.
 
 A feed is stored as a `food` measurement of "All" (value 3, unit `scale`), like one logged in the apps. Before 2026-12-26 it was a type of its own, `fed` (value 1), which still counts as fed in the day.
 

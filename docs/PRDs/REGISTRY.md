@@ -911,11 +911,13 @@ Nothing rejected yet.
 | | |
 |---|---|
 | **Status** | `Implemented` |
-| **Last updated** | 2026-12-26 |
+| **Last updated** | 2026-12-30 |
 
 **Problem:** Aura, a private home screen of the owner's, should show and note feeds, doses and weights; a session is too much to give it.
 
 **Built, not yet deployed:** `/aura/v1/` with its own token, for one household: the day, a feed, a dose, a weight, and taking one back within ten minutes. Mark `Implemented` once it is deployed.
+
+**2026-12-30, built, not yet deployed:** `skip` and `snooze` for a dose or care item, with undo; the day gains `can`, `snoozed` and `skipped`.
 
 ---
 

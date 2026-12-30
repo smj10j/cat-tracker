@@ -299,8 +299,9 @@ CREATE TABLE IF NOT EXISTS care_item_mutes (
 -- Aura's own entries can be taken back. New table: `db:migrate:remote` creates it, no ALTER needed.
 CREATE TABLE IF NOT EXISTS aura_entries (
   key    TEXT PRIMARY KEY,            -- made up by Aura for each tap; 'undo:<key>' when it was taken back
-  what   TEXT NOT NULL,               -- 'feed'|'weight'|'dose'|'undo'
+  what   TEXT NOT NULL,               -- 'feed'|'weight'|'dose'|'skip'|'snooze'|'undo'|'pushed' (key 'was:<key>', beside a snooze)
   ref    TEXT NOT NULL,               -- the measurement or dose; NOT NULL is what refuses an entry that can't be made
-  stock  INTEGER NOT NULL DEFAULT 0,  -- 1 if the dose took one from the supply
+  stock  INTEGER NOT NULL DEFAULT 0,  -- dose: 1 if it took one from the supply. snooze: the unix second it was put off until.
+                                      -- pushed: the unix second of the dose's last push before the snooze, 0 if none
   at     INTEGER NOT NULL             -- unix seconds; forgotten after a week
 );

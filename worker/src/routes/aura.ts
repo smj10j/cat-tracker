@@ -8,7 +8,7 @@ import {
 } from './medications'
 
 // The narrow door for Aura, the owner's private home screen (docs/PRDs/PRD-aura-api.md).
-// One token opens these six paths, for one household, and nothing else; no session opens them.
+// One token opens these eight paths, for one household, and nothing else; no session opens them.
 
 const HOUR = 3600
 const PAST = 36 * HOUR        // feeds and doses this far back are in the day
@@ -65,6 +65,8 @@ function plain(s: string | null, most: number): string {
   return chars.length <= most ? chars.join('') : chars.slice(0, most - 1).join('') + '…'
 }
 
+type DoseRow = { id: string; cat_id: string; name: string; dose: string | null; due: number }
+
 /** Every answer is the day as it now is. */
 async function day(c: Ctx, status: 200 | 409 = 200) {
   const db = c.env.DB
@@ -73,7 +75,7 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
   const now = seconds()
 
   // The limits on cats and doses are one more than Aura takes: it then refuses the day, rather than show it with one missing.
-  const [cats, fed, weights, doses] = await db.batch([
+  const [cats, fed, weights, doses, skipped] = await db.batch([
     db.prepare(
       `SELECT id, name, photo_url FROM cats WHERE household_id = ? AND deceased_at IS NULL ORDER BY created_at, id LIMIT 13`
     ).bind(hh),
@@ -95,23 +97,41 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
     ).bind(now + EARLY, hh),
     db.prepare(
       `SELECT d.id, m.cat_id, m.name, COALESCE(d.dose_amount, m.dose) AS dose, unixepoch(d.due_at) AS due,
-         CASE WHEN d.administered_at IS NOT NULL THEN COALESCE(unixepoch(d.administered_at), unixepoch(d.due_at)) END AS given
+         CASE WHEN d.administered_at IS NOT NULL THEN COALESCE(unixepoch(d.administered_at), unixepoch(d.due_at)) END AS given,
+         unixepoch(d.snoozed_until) AS snoozed
        FROM cats c JOIN medications m ON m.cat_id = c.id JOIN medication_doses d ON d.medication_id = m.id
        WHERE c.household_id = ? AND c.deceased_at IS NULL
          AND ${IS_MEDICINE}
          AND d.skipped = 0 AND d.due_at BETWEEN ? AND ?
        ORDER BY d.due_at, d.id LIMIT 101`
     ).bind(hh, sqlTime(now - PAST), sqlTime(now + AHEAD)),
+    db.prepare(
+      `SELECT d.id, m.cat_id, m.name, COALESCE(d.dose_amount, m.dose) AS dose, unixepoch(d.due_at) AS due
+       FROM cats c JOIN medications m ON m.cat_id = c.id JOIN medication_doses d ON d.medication_id = m.id
+       WHERE c.household_id = ? AND c.deceased_at IS NULL
+         AND ${IS_MEDICINE}
+         AND d.skipped = 1 AND d.due_at BETWEEN ? AND ?
+       ORDER BY d.due_at, d.id LIMIT 101`
+    ).bind(hh, sqlTime(now - PAST), sqlTime(now + AHEAD)),
   ]) as unknown as [
     { results: { id: string; name: string; photo_url: string | null }[] },
     { results: { cat_id: string; at: number }[] },
     { results: { cat_id: string; value: number; unit: string; at: number }[] },
-    { results: { id: string; cat_id: string; name: string; dose: string | null; due: number; given: number | null }[] },
+    { results: (DoseRow & { given: number | null; snoozed: number | null })[] },
+    { results: DoseRow[] },
   ]
+
+  const line = (x: DoseRow) => ({
+    id: x.id,
+    name: plain(x.name, 60) || 'Medicine',
+    amount: plain(x.dose, 40),
+    due: iso(x.due),
+  })
 
   return c.json({
     version: 1,
     at,
+    can: ['skip', 'snooze'],
     cats: cats.results.map((cat) => {
       const w = weights.results.find((x) => x.cat_id === cat.id)
       const grams = w ? Math.round(w.value * (w.unit === 'kg' ? 1000 : GRAMS_PER_LB)) : 0
@@ -121,12 +141,11 @@ async function day(c: Ctx, status: 200 | 409 = 200) {
         fed: fed.results.filter((x) => x.cat_id === cat.id).slice(0, 40).reverse().map((x) => iso(x.at)),
         weight: w && grams > 0 && grams < 100_000 ? { grams, at: iso(w.at) } : undefined,
         medicine: doses.results.filter((x) => x.cat_id === cat.id).map((x) => ({
-          id: x.id,
-          name: plain(x.name, 60) || 'Medicine',
-          amount: plain(x.dose, 40),
-          due: iso(x.due),
+          ...line(x),
           given: x.given === null ? '' : iso(x.given),
+          snoozed: x.given === null && x.snoozed !== null && x.snoozed > now ? iso(x.snoozed) : undefined,
         })),
+        skipped: skipped.results.filter((x) => x.cat_id === cat.id).map(line),
         photo: cat.photo_url ? (/[?&]v=(\d{1,20})$/.exec(cat.photo_url)?.[1] ?? '1') : undefined,
       }
     }),
@@ -254,6 +273,20 @@ aura.post('/weight', async (c) => {
   return day(c)
 })
 
+/** A dose that is in the day, or was skipped out of it: what has become of it. */
+const inDay = (c: Ctx, dose: string, now: number) =>
+  c.env.DB.prepare(
+    `SELECT d.administered_at, d.skipped, d.missed, unixepoch(d.due_at) AS due FROM medication_doses d
+     JOIN medications m ON m.id = d.medication_id JOIN cats c ON c.id = m.cat_id
+     WHERE d.id = ? AND c.household_id = ? AND c.deceased_at IS NULL
+       AND ${IS_MEDICINE}
+       AND d.due_at BETWEEN ? AND ?`
+  ).bind(dose, household(c), sqlTime(now - PAST), sqlTime(now + AHEAD))
+    .first<{ administered_at: string | null; skipped: number; missed: number; due: number }>()
+
+// A dose that can still be skipped or put off; NULL in an entry's `ref` otherwise.
+const UNRESOLVED = `(SELECT id FROM medication_doses WHERE id = ? AND administered_at IS NULL AND skipped = 0 AND missed = 0)`
+
 aura.post('/dose', async (c) => {
   const db = c.env.DB
   const body = await input(c)
@@ -264,14 +297,8 @@ aura.post('/dose', async (c) => {
 
   const now = seconds()
   const med = await medicineOf(db, dose)
-  const known = await db.prepare(
-    `SELECT d.administered_at FROM medication_doses d
-     JOIN medications m ON m.id = d.medication_id JOIN cats c ON c.id = m.cat_id
-     WHERE d.id = ? AND c.household_id = ? AND c.deceased_at IS NULL
-       AND ${IS_MEDICINE}
-       AND d.skipped = 0 AND d.due_at BETWEEN ? AND ?`
-  ).bind(dose, household(c), sqlTime(now - PAST), sqlTime(now + AHEAD)).first<{ administered_at: string | null }>()
-  if (!med || !known) return gone(c)
+  const known = await inDay(c, dose, now)
+  if (!med || !known || known.skipped) return gone(c)
   if (known.administered_at !== null) return day(c, 409)
 
   try {
@@ -291,6 +318,71 @@ aura.post('/dose', async (c) => {
     if (await entry(db, key)) return day(c)
     if (!isConstraint(err)) throw err
     return day(c, 409) // somebody else gave or skipped it in the meantime
+  }
+  return day(c)
+})
+
+// Skipped as by the apps' own button: nothing leaves the supply and no later dose moves.
+aura.post('/skip', async (c) => {
+  const db = c.env.DB
+  const body = await input(c)
+  const key = text(body.key, KEY)
+  const dose = text(body.dose, ID)
+  if (!key || !dose) return bad(c)
+  if (await entry(db, key)) return day(c)
+
+  const now = seconds()
+  const known = await inDay(c, dose, now)
+  if (!known) return gone(c)
+  if (known.administered_at !== null || known.skipped || known.missed) return day(c, 409)
+
+  try {
+    await db.batch([
+      db.prepare(`INSERT INTO aura_entries (key, what, at, ref) VALUES (?, 'skip', ?, ${UNRESOLVED})`).bind(key, now, dose),
+      db.prepare('UPDATE medication_doses SET skipped = 1, skip_reason = NULL, missed = 0 WHERE id = ?').bind(dose),
+      forgetOldKeys(db, now),
+    ])
+  } catch (err) {
+    if (await entry(db, key)) return day(c)
+    if (!isConstraint(err)) throw err
+    return day(c, 409)
+  }
+  return day(c)
+})
+
+// Put off as by the apps' own button: the cron reminds again once the time has passed.
+aura.post('/snooze', async (c) => {
+  const db = c.env.DB
+  const body = await input(c)
+  const key = text(body.key, KEY)
+  const dose = text(body.dose, ID)
+  const minutes = body.minutes
+  if (!key || !dose || typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return bad(c)
+  if (await entry(db, key)) return day(c)
+
+  const now = seconds()
+  const until = now + minutes * 60
+  const known = await inDay(c, dose, now)
+  if (!known) return gone(c)
+  if (known.administered_at !== null || known.skipped || known.missed || until <= known.due) return day(c, 409)
+
+  try {
+    await db.batch([
+      db.prepare(`INSERT INTO aura_entries (key, what, at, ref, stock) VALUES (?, 'snooze', ?, ${UNRESOLVED}, ?)`)
+        .bind(key, now, dose, until),
+      // When the dose was last pushed, so that taking this back can put it back.
+      db.prepare(
+        `INSERT INTO aura_entries (key, what, at, ref, stock)
+         SELECT ?, 'pushed', ?, id, COALESCE(unixepoch(notification_sent_at), 0) FROM medication_doses WHERE id = ?`
+      ).bind(`was:${key}`, now, dose),
+      db.prepare('UPDATE medication_doses SET snoozed_until = ?, notification_sent_at = NULL WHERE id = ?')
+        .bind(sqlTime(until), dose),
+      forgetOldKeys(db, now),
+    ])
+  } catch (err) {
+    if (await entry(db, key)) return day(c)
+    if (!isConstraint(err)) throw err
+    return day(c, 409)
   }
   return day(c)
 })
@@ -326,6 +418,36 @@ aura.post('/undo', async (c) => {
         db.prepare('UPDATE medication_doses SET administered_at = NULL WHERE id = ?').bind(was.ref),
         db.prepare('UPDATE medications SET doses_remaining = doses_remaining + ? WHERE id = ?').bind(was.stock, med.id),
         ...reschedule(db, med, was.ref, now, anchor),
+      ])
+    } else if (was.what === 'skip') {
+      await db.batch([
+        // Only while the dose is as Aura left it: the apps' "dismiss" gives a reason, Aura none.
+        db.prepare(
+          `INSERT INTO aura_entries (key, what, at, ref) VALUES (?, 'undo', ?,
+             (SELECT id FROM medication_doses
+              WHERE id = ? AND skipped = 1 AND skip_reason IS NULL AND administered_at IS NULL))`
+        ).bind(undoKey, now, was.ref),
+        db.prepare('UPDATE medication_doses SET skipped = 0 WHERE id = ?').bind(was.ref),
+      ])
+    } else if (was.what === 'snooze') {
+      const pushed = (await entry(db, `was:${key}`))?.stock
+      const before = pushed ? sqlTime(pushed) : null
+      // The cron pushes, on the hour, the doses due in that hour. One with no push to its name whose
+      // hour has begun would not get one any more, so it is left as put off until now: the next run
+      // reminds. A push sent since the snooze stands.
+      const nextHour = sqlTime((Math.floor(now / HOUR) + 1) * HOUR)
+      await db.batch([
+        db.prepare(
+          `INSERT INTO aura_entries (key, what, at, ref) VALUES (?, 'undo', ?,
+             (SELECT id FROM medication_doses
+              WHERE id = ? AND snoozed_until = ? AND administered_at IS NULL AND skipped = 0))`
+        ).bind(undoKey, now, was.ref, sqlTime(was.stock)),
+        db.prepare(
+          `UPDATE medication_doses
+           SET snoozed_until = CASE WHEN COALESCE(notification_sent_at, ?) IS NULL AND due_at < ? THEN ? END,
+               notification_sent_at = COALESCE(notification_sent_at, ?)
+           WHERE id = ?`
+        ).bind(before, nextHour, sqlTime(now), before, was.ref),
       ])
     } else {
       await db.batch([

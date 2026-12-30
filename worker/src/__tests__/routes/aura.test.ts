@@ -16,10 +16,10 @@ const TOKEN = 'made-up-aura-token-for-these-tests-only'
 const SET = { AURA_TOKEN: TOKEN, AURA_HOUSEHOLD_ID: 'hh-1' }
 const HOUR = 3600_000
 
-interface Dose { id: string; name: string; amount: string; due: string; given: string }
+interface Dose { id: string; name: string; amount: string; due: string; given: string; snoozed?: string }
 interface Day {
-  version: number; at: string
-  cats: { id: string; name: string; fed: string[]; weight?: { grams: number; at: string }; medicine: Dose[]; photo?: string }[]
+  version: number; at: string; can: string[]
+  cats: { id: string; name: string; fed: string[]; weight?: { grams: number; at: string }; medicine: Dose[]; skipped: Omit<Dose, 'given'>[]; photo?: string }[]
 }
 
 async function call(path: string, init: RequestInit = {}, settings: Record<string, string | undefined> = SET): Promise<Response> {
@@ -115,7 +115,7 @@ describe('Aura: who gets in', () => {
     for (const headers of tries) {
       expect((await call('/aura/v1/day', { headers })).status).toBe(401)
       expect((await call('/aura/v1/photo/luna', { headers })).status).toBe(401)
-      for (const what of ['feed', 'dose', 'weight', 'undo']) {
+      for (const what of ['feed', 'dose', 'weight', 'undo', 'skip', 'snooze']) {
         expect((await call(`/aura/v1/${what}`, { method: 'POST', headers, body: '{"key":"key-00001","cat":"luna","after":"","grams":4000}' })).status).toBe(401)
       }
     }
@@ -252,8 +252,9 @@ describe('Aura: the day', () => {
         { id: 'given', name: 'Thyroid tablet', amount: 'x'.repeat(39) + '…', due: sec(now - 5 * HOUR), given: sec(now - 4 * HOUR) },
         { id: 'due', name: 'Thyroid tablet', amount: '0.27 ml', due: sec(now + 5 * HOUR), given: '' },
       ],
+      skipped: [{ id: 'skipped', name: 'Thyroid tablet', amount: 'x'.repeat(39) + '…', due: sec(now - 6 * HOUR) }],
     })
-    expect(day.cats[1]).toEqual({ id: 'oscar', name: 'Oscar', fed: [], medicine: [] })
+    expect(day.cats[1]).toEqual({ id: 'oscar', name: 'Oscar', fed: [], medicine: [], skipped: [] })
   })
 })
 
@@ -443,5 +444,189 @@ describe('Aura: taking back', () => {
     await env.DB.prepare("UPDATE medication_doses SET administered_at = '2026-01-01 08:00:00'").run()
     expect((await post('undo', { key: 'key-00001' })).status).toBe(409)
     expect(await count('SELECT doses_remaining AS n FROM medications')).toBe(4)
+  })
+})
+
+describe('Aura: skipping and putting off', () => {
+  const ASKS = [['skip', {}], ['snooze', { minutes: 60 }]] as const
+  const row = () => env.DB.prepare(
+    `SELECT administered_at, skipped, skip_reason, missed, snoozed_until, notification_sent_at
+     FROM medication_doses WHERE id = 'dose-1'`
+  ).first<Record<string, unknown>>()
+  const set = (assignment: string, ...values: unknown[]) =>
+    env.DB.prepare(`UPDATE medication_doses SET ${assignment} WHERE id = 'dose-1'`).bind(...values).run()
+  const supply = () => count('SELECT doses_remaining AS n FROM medications')
+  const due = async (ms: number, more: Record<string, unknown> = {}) => {
+    await addMedicine('med-1', 'luna', { doses_remaining: 5, ...more })
+    await addDose('dose-1', 'med-1', ms)
+  }
+  const cat = async (res: Response) => (await res.json() as Day).cats[0]!
+
+  it('the day says both can be done', async () => {
+    expect((await getDay()).can).toEqual(['skip', 'snooze'])
+  })
+
+  it('a skip counts once, leaves the supply and the schedule, and moves the dose to `skipped`', async () => {
+    await due(Date.now() - HOUR, { frequency: 'weekly', schedule_mode: 'interval' })
+    await addDose('dose-2', 'med-1', Date.now() + 7 * 24 * HOUR)
+    await set('missed = 0, notification_sent_at = ?', '2026-01-01 00:00:00')
+    const answers = await Promise.all([1, 2, 3].map(() => post('skip', { key: 'key-00001', dose: 'dose-1' })))
+    answers.push(await post('skip', { key: 'key-00001', dose: 'dose-1' }))
+    expect(answers.map((r) => r.status)).toEqual([200, 200, 200, 200])
+    const luna = await cat(answers[3]!)
+    expect(luna.medicine).toEqual([])
+    expect(luna.skipped.map((d) => d.id)).toEqual(['dose-1'])
+    expect(await row()).toMatchObject({ skipped: 1, skip_reason: null, administered_at: null, notification_sent_at: '2026-01-01 00:00:00' })
+    expect(await supply()).toBe(5)
+    expect(await count('SELECT COUNT(*) AS n FROM medication_doses')).toBe(2)
+  })
+
+  it('a snooze counts once from now, says until when, and may be snoozed again', async () => {
+    await due(Date.now() - HOUR)
+    await set('notification_sent_at = ?', '2026-01-01 00:00:00')
+    const before = Date.now()
+    const answers = await Promise.all([1, 2].map(() => post('snooze', { key: 'key-00001', dose: 'dose-1', minutes: 60 })))
+    expect(answers.map((r) => r.status)).toEqual([200, 200])
+    const first = (await getDay()).cats[0]!.medicine[0]!.snoozed!
+    expect(Math.abs(Date.parse(first) - before - HOUR)).toBeLessThan(10_000)
+    expect((await row())!.notification_sent_at).toBeNull()
+    expect(await supply()).toBe(5)
+    expect((await post('snooze', { key: 'key-00002', dose: 'dose-1', minutes: 1440 })).status).toBe(200)
+    expect(Date.parse((await getDay()).cats[0]!.medicine[0]!.snoozed!)).toBeGreaterThan(Date.parse(first))
+    // Once its time has come, the day no longer says so.
+    await set('snoozed_until = ?', sqlTime(Date.now() - 1000))
+    expect((await getDay()).cats[0]!.medicine[0]!.snoozed).toBeUndefined()
+  })
+
+  it('of two at once, only one thing is done to a dose', async () => {
+    for (const other of ['skip', 'dose']) {
+      await env.DB.batch([env.DB.prepare('DELETE FROM medications'), env.DB.prepare('DELETE FROM aura_entries')])
+      await due(Date.now() - HOUR)
+      const both = await Promise.all([post('skip', { key: 'key-00001', dose: 'dose-1' }), post(other, { key: 'key-00002', dose: 'dose-1' })])
+      // A dose skipped before `dose` looks for it is no longer in `medicine`: 404, as before.
+      const [done, refused] = both.map((r) => r.status).sort()
+      expect(done, other).toBe(200)
+      expect(other === 'skip' ? [409] : [409, 404], other).toContain(refused)
+      const is = (await row())!
+      expect(Number(is.skipped) + Number(is.administered_at !== null), other).toBe(1)
+    }
+  })
+
+  it('not a dose that was given, skipped or missed already', async () => {
+    await due(Date.now() - HOUR)
+    for (const state of ["administered_at = '2026-01-01 08:00:00'", 'skipped = 1', 'missed = 1']) {
+      await set('administered_at = NULL, skipped = 0, missed = 0')
+      await set(state)
+      const before = await row()
+      for (const [what, more] of ASKS) {
+        const res = await post(what, { key: 'key-00001', dose: 'dose-1', ...more })
+        expect(res.status, `${what}: ${state}`).toBe(409)
+        expect((await res.json() as Day).version).toBe(1)
+      }
+      expect(await row()).toEqual(before)
+    }
+    expect(await count('SELECT COUNT(*) AS n FROM aura_entries')).toBe(0)
+  })
+
+  it('nor one that isn\'t in the day', async () => {
+    await due(Date.now() + 48 * HOUR)
+    await addMedicine('med-2', 'other')
+    await addDose('elsewhere', 'med-2', Date.now())
+    await addMedicine('med-3', 'luna', { frequency: 'as_needed' })
+    await addDose('as-needed', 'med-3', Date.now())
+    for (const [what, more] of ASKS) {
+      for (const dose of ['dose-1', 'elsewhere', 'as-needed', 'nothing']) {
+        expect((await post(what, { key: 'key-00001', dose, ...more })).status, `${what} ${dose}`).toBe(404)
+      }
+    }
+    expect(await count('SELECT COUNT(*) AS n FROM medication_doses WHERE skipped = 1 OR snoozed_until IS NOT NULL')).toBe(0)
+  })
+
+  it('minutes are a whole number from 1 to 1,440, and reach past when the dose is due', async () => {
+    await due(Date.now() + 2 * HOUR)
+    for (const minutes of [undefined, '60', 0, -5, 1.5, 1441, null]) {
+      expect((await post('snooze', { key: 'key-00001', dose: 'dose-1', minutes })).status, `${minutes}`).toBe(400)
+    }
+    for (const body of [{ dose: 'dose-1' }, { key: 'key-00001' }]) expect((await post('skip', body)).status).toBe(400)
+    const early = await post('snooze', { key: 'key-00001', dose: 'dose-1', minutes: 60 })
+    expect(early.status).toBe(409)
+    expect((await row())!.snoozed_until).toBeNull()
+    expect((await post('snooze', { key: 'key-00001', dose: 'dose-1', minutes: 180 })).status).toBe(200)
+  })
+
+  it('a skip taken back, once', async () => {
+    await due(Date.now() - HOUR)
+    const before = await row()
+    await post('skip', { key: 'key-00001', dose: 'dose-1' })
+    const all = await Promise.all([1, 2].map(() => post('undo', { key: 'key-00001' })))
+    expect(all.map((r) => r.status)).toEqual([200, 200])
+    expect(await row()).toEqual(before)
+    expect(await supply()).toBe(5)
+  })
+
+  // The cron pushes, on the hour, what is due in that hour and hasn't had its push, and what was put
+  // off until then. So a snooze taken back has to leave the dose where one of those still finds it.
+  it('a snooze taken back is due as it was, and no reminder is lost', async () => {
+    const HOUR_AGO = sqlTime(Date.now() - HOUR)
+    const cases: [string, number, string, string | null, 'as was' | 'next hour'][] = [
+      ['pushed already: the repeats go on', -HOUR, 'notification_sent_at = ?', HOUR_AGO, 'as was'],
+      ['still to come: its push comes', 3 * HOUR, 'notification_sent_at = ?', null, 'as was'],
+      ['overdue and never pushed', -3 * HOUR, 'notification_sent_at = ?', null, 'next hour'],
+      ['was put off already', -HOUR, 'snoozed_until = ?', sqlTime(Date.now() + HOUR), 'next hour'],
+    ]
+    for (const [name, offset, assignment, value, expected] of cases) {
+      await env.DB.batch([env.DB.prepare('DELETE FROM medications'), env.DB.prepare('DELETE FROM aura_entries')])
+      await due(Date.now() + offset)
+      await set(assignment, value)
+      const before = (await row())!
+      expect((await post('snooze', { key: 'key-00001', dose: 'dose-1', minutes: 300 })).status, name).toBe(200)
+      expect((await post('undo', { key: 'key-00001' })).status, name).toBe(200)
+      const after = (await row())!
+      expect(after.notification_sent_at, name).toBe(before.notification_sent_at)
+      if (expected === 'as was') expect(after.snoozed_until, name).toBeNull()
+      else expect(Date.parse(`${String(after.snoozed_until).replace(' ', 'T')}Z`), name).toBeLessThanOrEqual(Date.now())
+      expect((await getDay()).cats[0]!.medicine[0]!.snoozed, name).toBeUndefined()
+    }
+  })
+
+  it('a reminder sent since the snooze isn\'t sent again after taking it back', async () => {
+    await due(Date.now() - HOUR)
+    await post('snooze', { key: 'key-00001', dose: 'dose-1', minutes: 1 })
+    await set('notification_sent_at = ?', '2026-01-01 00:00:00') // the cron, meanwhile
+    expect((await post('undo', { key: 'key-00001' })).status).toBe(200)
+    expect(await row()).toMatchObject({ snoozed_until: null, notification_sent_at: '2026-01-01 00:00:00' })
+  })
+
+  it('not after somebody changed it, or after ten minutes; and never a measurement', async () => {
+    const changed: [string, object, string[]][] = [
+      ['skip', {}, ['skipped = 0', "skip_reason = 'dismissed'", "skipped = 0, administered_at = '2026-01-01 08:00:00'"]],
+      ['snooze', { minutes: 60 }, ["snoozed_until = '2030-01-01 00:00:00'", "administered_at = '2026-01-01 08:00:00'", 'skipped = 1']],
+    ]
+    await addMeasurement('luna', 'food', 3, 'scale', Date.now() - HOUR)
+    for (const [what, more, states] of changed) {
+      for (const state of [...states, 'late']) {
+        await env.DB.batch([env.DB.prepare('DELETE FROM medications'), env.DB.prepare('DELETE FROM aura_entries')])
+        await due(Date.now() - HOUR)
+        await post(what, { key: 'key-00001', dose: 'dose-1', ...more })
+        if (state === 'late') await later(601)
+        else await set(state)
+        const before = await row()
+        expect((await post('undo', { key: 'key-00001' })).status, `${what}: ${state}`).toBe(409)
+        expect(await row()).toEqual(before)
+      }
+    }
+    expect(await count('SELECT COUNT(*) AS n FROM measurements')).toBe(1)
+  })
+
+  it('a dose that was put off can still be given, and taking that back leaves it put off', async () => {
+    await due(Date.now() - HOUR)
+    await post('snooze', { key: 'key-00001', dose: 'dose-1', minutes: 60 })
+    const before = await row()
+    const given = await cat(await post('dose', { key: 'key-00002', dose: 'dose-1' }))
+    expect(given.medicine[0]!.given).not.toBe('')
+    expect(given.medicine[0]!.snoozed).toBeUndefined()
+    expect((await post('undo', { key: 'key-00002' })).status).toBe(200)
+    expect(await row()).toEqual(before)
+    expect(await supply()).toBe(5)
   })
 })

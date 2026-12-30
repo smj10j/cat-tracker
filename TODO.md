@@ -7,6 +7,16 @@
 
 ---
 
+## Phase 70: Aura may skip and snooze (PRD-aura-api) (2026-12-30)
+
+Triggered by: owner — skip and snooze doses and care items from Aura, as the apps can.
+
+- [x] PRD-aura-api decision, API.md § Aura, SECURITY.md, REGISTRY
+- [x] Worker: `POST /aura/v1/skip` and `/snooze`, their undo; `can`, `snoozed`, `skipped` in the day; tests
+- [ ] Owner: merge and deploy the Worker (no migration)
+
+---
+
 ## Phase 69: The cats' photos in Aura (PRD-aura-api) (2026-12-26)
 
 Triggered by: owner — Aura should show each cat's own profile photo, in the circle the apps show.
